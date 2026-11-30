@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[node name="DodgeSurvival" type="Node2D"]
+
+[node name="PlayerSpawn" type="Marker2D" parent="."]
+position = Vector2(320, 180)
