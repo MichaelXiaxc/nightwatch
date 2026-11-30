@@ -10,6 +10,7 @@ $project = (Resolve-Path '.\exercises\dodge_survival').Path
 & $godot --version
 & $godot --headless --path $project --import
 & $godot --headless --path $project --quit-after 120
+& $godot --headless --path $project --fixed-fps 60 --script res://tests/test_player_movement.gd
 ```
 
 导入检查资源与脚本解析，启动检查主场景的节点路径、信号连接与初始化错误。核心交互由场景测试驱动并检查状态转移，键盘手感、像素缩放、画面和音频通过可见窗口验证。每次记录实际环境、命令、结果和仍待验证的项目。[Godot 命令行指南](https://docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html)
@@ -19,12 +20,14 @@ $project = (Resolve-Path '.\exercises\dodge_survival').Path
 | 编号 | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 1A | 导入并启动主场景，在编辑器切换本地与 Remote 场景树 | 主场景成功启动，运行时能找到根节点和中心标记 | 2026-11-30 在 Windows 实测通过 |
-| 1B | 按 WASD 单向和斜向移动，按住方向顶到四边 | 方向正确，斜向速度与直向一致，玩家完整留在画面内 | 待实现 |
+| 1B | 按 WASD 单向和斜向移动，按住方向顶到四边 | 方向正确，斜向速度与直向一致，玩家完整留在画面内 | 13 项场景检查通过，实体键盘手感待体验 |
 | 1C | 保持存活至多个生成周期，观察离开场地的敌人 | 连续生成多个独立敌人，越界实体释放 | 待实现 |
 | 1D | 让一个或多个敌人接触玩家 | 回合只结算一次，生成和计分停止 | 待实现 |
 | 1E | 生存后撞敌，连续重开三次 | 存活时分数增加，结束后冻结，每次重开分数归零且无残留敌人 | 待实现 |
 
-从 1B 起为核心运动和回合逻辑编写 headless 测试，使用引擎自带 GDScript 场景或脚本。最终至少覆盖输入与边界、实际物理重叠、结束幂等性和多次重开。
+1B 测试启动 `project.godot` 中配置的主场景，向引擎注入物理键位事件，覆盖出生点、四向移动、斜向限速、松开、相反方向抵消、四边和右上角。通过时打印 `PASS: 13 player movement checks.`。测试固定模拟帧率以快速运行，用 `physics_frame` 计算经过的物理步数。去掉 `--headless` 可在窗口模式运行同组测试。
+
+手动复查时按 F5，在独立游戏窗口中确认玩家出现在中央。依次按 WASD，松开后观察玩家是否停止，再按住 W+D，检查玩家能抵到右上角且轮廓完整。后续继续覆盖实际物理重叠、结束幂等性和多次重开。
 
 ## 后续阶段验收
 

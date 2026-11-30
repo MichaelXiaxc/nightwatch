@@ -14,10 +14,13 @@
 
 ```text
 DodgeSurvival (Node2D)
-└── PlayerSpawn (Marker2D，坐标 320, 180)
+├── PlayerSpawn (Marker2D，坐标 320, 180)
+└── Player (Area2D，实例化 player/player.tscn)
+    ├── Hull (Polygon2D)
+    └── CollisionShape2D (CircleShape2D，半径 12)
 ```
 
-`project.godot` 的启动入口是 `dodge_survival.tscn`。`PlayerSpawn` 放在 640 × 360 逻辑视口中心，供下一小节放置玩家。在编辑器中能看到定位标记，运行时目前只绘制深蓝背景。
+`project.godot` 的启动入口是 `dodge_survival.tscn`。根节点在 `_ready()` 将玩家放到 `PlayerSpawn`。`player.gd` 在物理步骤读取四个移动动作并约束玩家位置，直接用圆形碰撞资源的半径作为边距。当前场景没有相机，世界坐标与逻辑视口坐标一致。碰撞监听与层掩码在 1D 配置。
 
 ## 第一阶段目标场景
 

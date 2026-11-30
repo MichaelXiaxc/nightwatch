@@ -13,3 +13,10 @@
 - `--headless --import`、`--headless --quit-after 120` 和普通窗口的 `--quit-after 120` 均以退出码 0 结束。窗口模式日志显示 OpenGL 3.3 Compatibility。
 - 在编辑器启动调试，确认本地与远程树均有 `DodgeSurvival/PlayerSpawn`。远程检查器显示类型 `Marker2D`、坐标 `(320, 180)`，调试输出显示 0 错误和 0 警告。
 - 1A 通过。下一小节进入 InputMap、带类型的玩家脚本和移动边界测试。
+
+## 2026-11-30 · 1B 玩家移动
+
+- 在 `feature/player` 添加四个 WASD 物理键位动作。主场景实例化独立玩家场景，并由 `dodge_survival.gd` 把玩家放到 `PlayerSpawn`。占位轮廓由 `Polygon2D` 绘制。
+- `player.gd` 每个物理步读取移动向量，按默认 180 逻辑像素/秒更新位置。视口内边距取自碰撞圆的 12 像素半径。
+- Godot 4.7.2 导入、三个 GDScript 的 `--check-only` 和无窗口主场景启动通过。13 项场景检查在 headless 和 Windows Compatibility 窗口模式均通过。可见窗口确认玩家轮廓出现在中心。实体键盘长按和手感仍待手动体验。
+- 下一小节 1C 使用 Timer、PackedScene 和 Resource 生成敌人。
