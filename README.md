@@ -108,3 +108,5 @@ godot --headless --export-release "Windows Desktop" builds/windows-x64-standalon
 ```
 
 [Windows 预设](export_presets.cfg) 启用内嵌 PCK。生成的 x64 EXE 可以单独分发，无需再带资源文件。工程缓存、构建产物和编辑器不入库。
+
+为方便在用户目录写入受限的机器上运行，项目关闭了磁盘着色器缓存与默认文件日志。排查启动问题时可以显式指定可写路径，例如 `Nightwatch.exe --verbose --log-file .\nightwatch.log`。
