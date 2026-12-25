@@ -88,79 +88,100 @@ func close_guide() -> void:
 		selected = guide_selection
 
 
+# 四字题名用 6 倍字模逐色套印，阴影用整格台阶。
+func wordmark() -> void:
+	var start := Vector2(58, 171)
+	for i in 4:
+		var ch := "苔火守夜"[i]
+		var p := start + Vector2(i * 108, 0)
+		var face := Color("#ffebaf") if i != 1 else Color("#ffba4e")
+		var side := Color("#c07a40") if i != 1 else Color("#d74a27")
+		for offset: Vector2 in [Vector2(-5, 0), Vector2(0, -5), Vector2(9, 2), Vector2(0, 8), Vector2(8, 9)]:
+			draw_string(PIXEL, p + offset, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, 96, BLACK)
+		for offset: Vector2 in [Vector2(3, 5), Vector2(0, 5), Vector2(3, 3)]:
+			draw_string(PIXEL, p + offset, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, 96, side)
+		draw_string(PIXEL, p - Vector2(0, 1), ch, HORIZONTAL_ALIGNMENT_LEFT, -1, 96, Color("#fff7ce"))
+		draw_string(PIXEL, p + Vector2(3, 0), ch, HORIZONTAL_ALIGNMENT_LEFT, -1, 96, face)
+		draw_string(PIXEL, p, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, 96, face)
+	frame(Rect2(506, 106, 30, 54), Color("#a33527"), Color("#ffac57"), 3)
+	writing("苍", 506, 123, 16, PAPER, 30)
+	writing("岭", 506, 143, 16, PAPER, 30)
+
+
 func draw_title() -> void:
 	draw_texture_rect(Art.LANDSCAPE, CANVAS, false)
-	draw_texture_rect(shade, Rect2(0, 0, 790, 720), false, Color("#061115e6"))
+	draw_texture_rect(shade, Rect2(0, 0, 780, 720), false, Color("#050e1db2"))
 	draw_set_transform(Vector2(0,720), -PI/2)
-	draw_texture_rect(shade, Rect2(0, 0, 290, 1280), false, Color("#050d10fc"))
+	draw_texture_rect(shade, Rect2(0, 0, 232, 1280), false, Color("#050d19ed"))
 	draw_set_transform(Vector2.ZERO)
 	var t: float = world.ambience
 	for i in 37:
 		var age := fposmod(t * .23 + i * .167, 1.0)
-		var p := Vector2(1117 + sin(i * 27.0) * 52 + age * 98, 512 - age * 267)
+		var p := Vector2(1045 + sin(i * 27.0) * 40 + age * 105, 475 - age * 212)
 		p.x += sin(t + i) * 12
-		draw_line(p, p + Vector2(1.3, -3.6), Color(GOLD, (1.0 - age) * .87), 1.7, true)
+		draw_rect(Rect2(p.snapped(Vector2(3, 3)), Vector2(3, 3 if i % 2 else 6)), Color(GOLD, (1.0 - age) * .91))
 	# 题签与落款
 	Art.diamond(self, Vector2(75, 65), 12, GOLD, .77)
 	Art.diamond(self, Vector2(75, 65), 7, BLACK, .65)
 	Art.diamond(self, Vector2(75, 65), 3.4, GOLD, .56)
 	writing("N I G H T W A T C H", 99, 64, 15, GOLD, -1, bold)
-	line_mark(290, 65, 177, Color("#b88751"))
-	writing("苔火守夜", 53, 144, 108, PAPER, -1, brush, 5)
-	frame(Rect2(502, 105, 32, 68), Color("#a6351e"), Color("#efad6d"), 3)
-	writing("苍", 502, 122, 23, PAPER, 32, ink)
-	writing("岭", 502, 153, 23, PAPER, 32, ink)
-	writing("守住八分钟的长夜，猎杀暮山角王。", 67, 224, 21, PAPER, -1, ink, 2)
+	line_mark(286, 65, 182, Color("#b88751"))
+	wordmark()
+	writing("守住八分钟的长夜，猎杀暮山角王。", 67, 225, 16, PAPER, -1, ink, 2)
 	var role: Dictionary = Rules.HEROES[selected]
 	var skill: Array = Rules.SKILLS[selected]
 	var color: Color = role.color
-	line_mark(68, 268, 418)
-	writing(role.name, 65, 310, 36, PAPER, -1, ink, 3)
-	writing(role.style, 239, 312, 18, color, -1, bold, 2)
-	writing(" /  " + role.weapon, 353, 312, 16, DIM, -1, body, 3)
-	writing(role.desc, 68, 360, 17, Color("#f3e6ce"), -1, body, 3)
-	keycap("Q", 68, 416)
-	writing(skill[0], 106, 415, 20, GOLD, -1, bold, 2)
-	writing(skill[2], 161, 416, 16, PAPER, -1, body, 3)
+	line_mark(68, 261, 418)
+	writing(role.name, 65, 308, 32, PAPER, -1, ink, 3)
+	writing(role.style, 218, 308, 16, color, -1, bold, 2)
+	writing(" /  " + role.weapon, 317, 308, 16, DIM, -1, body, 3)
+	writing(role.desc, 68, 355, 16, Color("#f3e6ce"), -1, body, 3)
+	keycap("Q", 68, 404)
+	writing(skill[0], 106, 404, 16, GOLD, -1, bold, 2)
+	writing(skill[2], 154, 404, 16, PAPER, -1, body, 3)
 	if guide:
 		return
 	for i in 5:
 		var box := hero_buttons[i].get_rect()
 		var on := i == selected
 		var over := hot("hero%d" % i)
-		var raised := 8.0 if on else (4.0 if over else 0.0)
+		var raised := 10.0 if on else (4.0 if over else 0.0)
 		box.position.y -= raised
 		draw_rect(box.grow(3), BLACK)
 		var rect := box.grow(-3)
 		rect.size.y -= 34.0
-		Art.portrait(self, i, rect, Color.WHITE if on or over else Color("#c4c6bf"))
+		Art.portrait(self, i, rect, Color.WHITE if on or over else Color("#d1d2d5"))
 		var strip := Rect2(box.position.x + 2, box.end.y - 38, box.size.x - 4, 36)
-		draw_rect(strip, Color("#a23b20") if on else Color("#112020"))
+		draw_rect(strip, Color("#9d391d") if on else Color("#132234"))
 		writing(Rules.HEROES[i].name, box.position.x, strip.get_center().y, 19, PAPER if on else DIM, box.size.x, ink)
-		draw_rect(box, GOLD if on or over else RULE, false, 2.2 if on else 1.0)
+		draw_rect(box, GOLD if on or over else RULE, false, 3 if on else 2)
 		var tag := box.position + Vector2(15, 16)
 		Art.diamond(self, tag, 15.5, BLACK)
 		writing(str(i+1), tag.x - 10, tag.y, 13, GOLD, 20, bold)
 		if on:
 			trim(box.grow(4), GOLD)
 			Art.diamond(self, Vector2(box.get_center().x, box.end.y), 7, GOLD)
+			var cursor := Vector2(box.get_center().x, box.position.y - 18 + 2 * (int(t * 3) % 2)).round()
+			for row in 4:
+				draw_rect(Rect2(cursor + Vector2(row * 3 - 11, row * 3), Vector2(22 - row * 6, 3)), GOLD)
 	writing("选择猎人", 64, 681, 15, PAPER, -1, bold)
-	writing("1 – 5   /   A  D   切换", 152, 681, 14, DIM)
-	line_mark(342, 682, 467)
+	writing("1 – 5   /   A  D   切换", 151, 681, 14, DIM)
+	line_mark(364, 682, 443)
 	if not guide:
 		button_face("enter", "开始守夜", true, 34)
 		writing("按 Enter 出发", 905, 664, 15, PAPER, 307)
 		button_face("guide", "狩猎手册", false, 16)
 		var p := Vector2(1197, 48)
-		frame(buttons.mute.get_rect(), Color("#0d191aee"), GOLD if hot("mute") else RULE)
-		draw_colored_polygon(PackedVector2Array([p+Vector2(-12,-4),p+Vector2(-7,-4),p+Vector2(-1,-10),
-			p+Vector2(-1,10),p+Vector2(-7,4),p+Vector2(-12,4)]), PAPER)
+		frame(buttons.mute.get_rect(), Color("#142330f5"), GOLD if hot("mute") else RULE)
+		draw_rect(Rect2(p-Vector2(13,4), Vector2(8,8)), PAPER)
+		for step in 4:
+			draw_rect(Rect2(p + Vector2(-8 + step * 2, -4 - step * 2), Vector2(2,8 + step * 4)), PAPER)
 		if world.soundbook.muted:
 			draw_line(p + Vector2(4, -5), p + Vector2(13, 5), PAPER, 2, true)
 			draw_line(p + Vector2(4, 5), p + Vector2(13, -5), PAPER, 2, true)
 		else:
 			for r in [6, 11]:
-				draw_arc(p, r, -.77, .77, 16, PAPER, 2, true)
+				draw_arc(p, r, -.77, .77, 12, PAPER, 2, false)
 
 
 func draw_guide() -> void:
@@ -250,6 +271,9 @@ func show_level() -> void:
 
 func draw_hud() -> void:
 	var role: Dictionary = Rules.HEROES[world.hero]
+	for tag: Array in world.field.labels:
+		var p: Vector2 = tag[0]
+		writing(tag[1], p.x - 100, p.y, tag[2], tag[3], 200, bold, 2)
 	# 暗角只覆盖画面边缘，不影响读条和角色。
 	for i in 4:
 		var corners := [Vector2.ZERO, Vector2(1280,0), Vector2(1280,720), Vector2(0,720)]
@@ -259,7 +283,7 @@ func draw_hud() -> void:
 			var alpha := maxf(world.flash * 1.85, .15 + .09 * sin(world.ambience * 5.0) if world.hp < world.max_hp() * .25 else 0)
 			draw_texture_rect(shade, Rect2(0,0,175,1280), false, Color(VERMILION, alpha))
 	draw_set_transform(Vector2.ZERO)
-	frame(Rect2(18, 16, 330, 103), Color("#0b1819ed"))
+	frame(Rect2(18, 16, 330, 103), Color("#101d2af6"))
 	Art.portrait(self, world.hero, Rect2(27, 25, 76, 85))
 	draw_rect(Rect2(27, 25, 76, 85), GOLD, false, 1.3)
 	writing(role.name, 115, 38, 20, PAPER, -1, ink)
@@ -283,7 +307,7 @@ func draw_hud() -> void:
 		var total: float = Rules.SKILLS[world.hero][1] if i == 0 else 2.4
 		var ready := timer <= 0.0
 		var col := GOLD if i == 0 else MOSS
-		frame(rect, Color("#101c1df5"), col if ready or hot(id) else RULE)
+		frame(rect, Color("#101d2af5"), col if ready or hot(id) else RULE)
 		keycap("Q" if i == 0 else "空格", rect.position.x + 12, 661, 29 if i == 0 else 47, col)
 		var name_text: String = Rules.SKILLS[world.hero][0] if i == 0 else "翻滚"
 		writing(name_text if ready else "%.1f 秒" % timer, rect.end.x - 91, 660, 21 if ready else 17, col, 84, ink if ready else body)
@@ -296,11 +320,11 @@ func draw_hud() -> void:
 		var available: bool = world.loadout[i] > 0
 		if over:
 			hover = i
-		frame(slot, Color("#563120f5") if on else Color("#0d1a1bea"), GOLD if on or over else RULE)
+		frame(slot, Color("#563120f5") if on else Color("#101b30f8"), GOLD if on or over else RULE)
 		if on:
 			trim(slot, GOLD, 11)
 		Art.sprite(self, 10 + i, slot.get_center() + Vector2(0, 17), 29 if i == 1 else 43,
-			false, Color.WHITE if available or over else Color("#929a94be"))
+			false, Color.WHITE if available or over else Color("#aeb7bddc"))
 		writing(str(i + 1), slot.position.x + 5, slot.position.y + 10, 13, GOLD if available else DIM, -1, bold, 3)
 		if available:
 			var tag := slot.end - Vector2(11, 12)
@@ -308,18 +332,18 @@ func draw_hud() -> void:
 			writing(str(world.loadout[i]), tag.x - 10, tag.y, 14, PAPER, 20, bold)
 		else:
 			writing(Rules.BUILDS[i].short, slot.position.x, slot.end.y - 10, 12, DIM, slot.size.x, body, 2)
-	frame(Rect2(951, 633, 310, 67), Color("#101c1df0"))
+	frame(Rect2(951, 633, 310, 67), Color("#101d2af6"))
 	var rank := Rules.craft_rank(world.invest)
 	writing("工艺 %d 阶" % rank, 970, 652, 15, GOLD, -1, bold)
 	writing("承载  %d / %d" % [world.load_used, world.construction_capacity()], 1075, 652, 15, PAPER)
 	meter(Rect2(971, 669, 273, 13), float(world.load_used) / world.construction_capacity(), Color("#cf9d5b"))
-	var device: Actors.Device = world.devices.get(world.terrain.cell_at(world.field.get_local_mouse_position()))
+	var device: Actors.Device = world.devices.get(world.pointer_cell())
 	if hover >= 0 or world.selected_build >= 0:
 		var kind: int = hover if hover >= 0 else world.selected_build
 		var data: Dictionary = Rules.BUILDS[kind]
 		var msg: String = data.desc
 		if world.selected_build >= 0 and hover < 0:
-			var err: String = world.build_error(kind, world.terrain.cell_at(world.field.get_local_mouse_position()))
+			var err: String = world.build_error(kind, world.pointer_cell())
 			msg = err if err else "左键部署   ·   右键取消   ·   时间流速 40%"
 		tip("%s   /   承载 %d" % [data.name, data.load], msg)
 	elif hot("skill"):
@@ -338,7 +362,7 @@ func draw_hud() -> void:
 
 
 func draw_clock() -> void:
-	frame(Rect2(494, 15, 292, 83), Color("#0c1719ee"))
+	frame(Rect2(494, 15, 292, 83), Color("#101d2af6"))
 	writing(clock_text(world.time), 505, 41, 29, PAPER, 125, bold)
 	writing(Rules.PHASE_NAMES[Rules.phase(world.time)], 630, 41, 22, GOLD, 139, ink)
 	var wave: String = Rules.DIRECTIONS[world.hunt.side]
@@ -359,7 +383,7 @@ func draw_clock() -> void:
 
 func draw_radar() -> void:
 	var rect := Rect2(1071, 72, 189, 142)
-	frame(rect, Color("#0c191acd"), Color(RULE, .85))
+	frame(rect, Color("#0c1826e6"), Color(RULE, .85))
 	var map := rect.grow(-9)
 	var scale_map := map.size / Vector2(Rules.MAP * Rules.CELL)
 	var center: Vector2 = map.get_center()
@@ -379,14 +403,14 @@ func draw_radar() -> void:
 		if b.elite or b.kind == 5:
 			Art.diamond(self, at, 5 if b.elite else 8, EMBER)
 		else:
-			draw_circle(at, 1.65, Color("#ff6645"))
-	draw_circle(point, 4, Color.WHITE)
-	draw_circle(point, 2, MOSS)
+			draw_rect(Rect2(at.round() - Vector2.ONE, Vector2(3, 3)), Color("#ff6645"))
+	Art.diamond(self, point, 5, Color.WHITE)
+	Art.diamond(self, point, 2, MOSS)
 
 
 func tip(title: String, desc: String) -> void:
-	var y := 109 if get_local_mouse_position().y > 514 and get_local_mouse_position().y < 626 else 545
-	frame(Rect2(311, y, 658, 75), Color("#0a1718f6"))
+	var y := 109 if world.cursor.y > 514 and world.cursor.y < 626 else 545
+	frame(Rect2(311, y, 658, 75), Color("#0d1b2af6"))
 	writing(title, 311, y + 20, 18, GOLD, 658, bold)
 	writing(desc, 311, y + 51, 16, PAPER, 658)
 
@@ -399,7 +423,7 @@ func banner(msg: String) -> void:
 
 func draw_shop() -> void:
 	backdrop()
-	frame(Rect2(69, 36, 1142, 657), Color("#0a1819f8"))
+	frame(Rect2(69, 36, 1142, 657), Color("#0c192afc"))
 	trim(Rect2(82, 49, 1116, 631), GOLD, 24)
 	Art.sprite(self, 18, Vector2(147, 112), 61)
 	writing("熏木终端", 198, 80, 34, PAPER, -1, ink)
@@ -410,9 +434,9 @@ func draw_shop() -> void:
 		var box := shop_box(i)
 		var p := box.position
 		var data: Dictionary = Rules.BUILDS[i]
-		frame(box, Color("#1a2927"), Color("#655c44"))
+		frame(box, Color("#182938"), Color("#655c44"))
 		Art.sprite(self, 10 + i, p + Vector2(51, 86 if i != 1 else 76), 68 if i != 1 else 43)
-		writing(data.name, p.x + 102, p.y + 23, 23, PAPER, -1, ink)
+		writing(data.name, p.x + 102, p.y + 23, 19, GOLD, -1, ink)
 		writing("承载 %d     背囊 × %d" % [data.load, world.loadout[i]], p.x + 307, p.y + 23, 14, DIM)
 		writing(data.desc, p.x + 102, p.y + 52, 14, DIM)
 		button_face("xp%d" % i, "%d 经验" % Rules.trade_price(i, world.level), false, 15, MOSS)
@@ -440,7 +464,7 @@ func draw_level() -> void:
 		var x := area.position.x
 		var y := area.position.y
 		var col: Color = Rules.RARITY_COLORS[card.grade]
-		frame(area, Color("#0f2021fc") if not hot(id) else Color("#25332efc"), col, 12)
+		frame(area, Color("#142539fc") if not hot(id) else Color("#204342fc"), col, 12)
 		trim(area.grow(-9), Color(col, .81))
 		writing(Rules.RARITIES[card.grade], x, y + 34, 17, col, 330, bold)
 		for k in 5:
@@ -453,9 +477,9 @@ func draw_level() -> void:
 			Art.sprite(self, world.hero, center + Vector2(0, 35), 73)
 		else:
 			group = "通用特性" if card.type == "trait" else "基础属性"
-			writing(card.name.left(1), x, center.y, 53, col, 330, brush)
-		writing(card.name, x, y + 201, 28, PAPER, 330, ink)
-		lines(card.desc, Rect2(x + 31, y + 239, 268, 75), 16, DIM, 22, true)
+			writing(card.name.left(1), x, center.y, 48, col, 330, ink)
+		writing(card.name, x, y + 201, 32, PAPER, 330, ink)
+		lines(card.desc, Rect2(x + 19, y + 237, 292, 75), 16, DIM, 22, true)
 		keycap(str(i + 1), x + 108, y + 321, 27, col)
 		writing(group, x + 147, y + 321, 16, col)
 	var info := "每次升级恢复 20% 最大生命    ·    等级越高，稀有馈赠越常见"

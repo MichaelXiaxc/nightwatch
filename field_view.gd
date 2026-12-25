@@ -18,15 +18,14 @@ var world
 var view: Rect2
 var camp: Vector2
 var mat := ShaderMaterial.new()
-var face := SystemFont.new()
+# 小字与战场像素分层，避免 16 像素的汉字在缩放时丢失笔画。
+var labels: Array = []
 var clock := 0.0
 var night := 0.0
 
 
 func _ready() -> void:
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	face.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC"])
-	face.font_weight = 700
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	camp = world.terrain.center(Rules.CAMP)
 	mat.shader = Forest
 	mat.set_shader_parameter("map_size", MAP_SIZE)
@@ -44,9 +43,10 @@ func _ready() -> void:
 
 
 func _draw() -> void:
+	labels.clear()
 	clock = world.time
 	night = smoothstep(60.0, 465.0, clock)
-	view = Rect2(-position, get_viewport_rect().size).grow(150.0)
+	view = Rect2(-position, world.get_viewport_rect().size).grow(150.0)
 	mat.set_shader_parameter("hunter", world.player)
 	mat.set_shader_parameter("night", night)
 	mat.set_shader_parameter("wind", clock * .28)
@@ -113,8 +113,8 @@ func draw_grounds() -> void:
 	camp_details()
 	for sign_x in [-1, 1]:
 		var post := camp + Vector2(sign_x * 146, 143)
-		draw_line(post + Vector2(0, 5), post + Vector2(0, -83), Color("#392719"), 6, true)
-		draw_line(post, post + Vector2(0, -83), Color("#b7864b"), 2, true)
+		draw_line(post + Vector2(0, 5), post + Vector2(0, -83), Color("#392719"), 6, false)
+		draw_line(post, post + Vector2(0, -83), Color("#b7864b"), 2, false)
 		var cloth := post + Vector2(0, -79)
 		var wind := Vector2(-sign_x * (38 + sin(clock * 2.5) * 4), 4 * sin(clock * 3.1))
 		draw_colored_polygon(PackedVector2Array([cloth, cloth + wind, cloth + wind + Vector2(9 * sign_x, 12),
@@ -132,7 +132,7 @@ func draw_grounds() -> void:
 	for i in 45:
 		var p := Vector2(fposmod(i * 311 + clock * 11, 1280), fposmod(i * 233 - clock * 5, 720)) - position
 		p.x += sin(i + clock * 1.3) * 8
-		draw_circle(p, 1.4 + sin(i * 83.0), Color("#fce692", (0.25 + night * .23) * (1.0 + sin(clock + i))))
+		draw_rect(Rect2(p, Vector2.ONE * (2 if i % 4 else 4)), Color("#fce692", (0.25 + night * .23) * (1.0 + sin(clock + i))))
 
 
 func camp_details() -> void:
@@ -145,20 +145,20 @@ func camp_details() -> void:
 		var n := v.orthogonal() * .48
 		var slab := PackedVector2Array([p-v-n*.6, p-n*1.1, p+v-n*.7, p+v*1.2+n*.8, p-v*.6+n])
 		draw_colored_polygon(slab, Color("#58452f51"))
-		draw_line(p-v-n*.6, p+v-n*.7, Color("#ebcd875e"), 1.7, true)
+		draw_line(p-v-n*.6, p+v-n*.7, Color("#ebcd875e"), 1.7, false)
 	var seal := camp + Vector2(0, -38)
 	for radius in [70,77]:
-		draw_arc(seal, radius, 0, TAU, 64, Color("#5726174b"), 2.3, true)
+		draw_arc(seal, radius, 0, TAU, 64, Color("#5726174b"), 2.3, false)
 	for i in 12:
 		var dir := Vector2.from_angle(i * PI / 6)
 		var tangent := dir.orthogonal()
 		var at := seal + dir * 68
 		draw_polyline(PackedVector2Array([at - tangent * 12, at - dir * 9, at + tangent * 12]),
-				Color("#5f301c56"), 2.4, true)
+				Color("#5f301c56"), 2.4, false)
 		Art.diamond(self, seal + dir * 74, 3.6, Color("#f2cb826e"))
 	for cell: Vector2i in world.terrain.walls:
 		var base: Vector2 = world.terrain.center(cell)
-		draw_line(base + Vector2(0, 6), base + Vector2(18, 23), Color("#211f1745"), 32.0, true)
+		draw_line(base + Vector2(0, 6), base + Vector2(18, 23), Color("#211f1745"), 32.0, false)
 
 
 func draw_loot() -> void:
@@ -173,7 +173,7 @@ func draw_loot() -> void:
 		if drop.magnet:
 			color = Color("#ffc6ff")
 			size = 11
-			draw_arc(p, 14 + 3 * sin(clock * 5), 0, TAU, 24, color, 1.6, true)
+			draw_arc(p, 14 + 3 * sin(clock * 5), 0, TAU, 24, color, 1.6, false)
 		Art.shadow(self, drop.p + Vector2(0, 3), size)
 		draw_circle(p, size * 1.52, Color(color, .21))
 		Art.diamond(self, p, size + 1.5, INK, .72)
@@ -198,9 +198,9 @@ func draw_shop(p: Vector2) -> void:
 	var behind: bool = absf(world.player.x - p.x) < 49 and world.player.y > p.y - 61 and world.player.y < p.y
 	Art.sprite(self, 18, p + Vector2(0, 18), 74, false, Color(Color.WHITE, .42 if behind else 1.0))
 	sparks(p + Vector2(-28, -18), 9, 3)
-	if world.mode == "play" and world.selected_build < 0:
+	if world.mode == "play" and world.selected_build < 0 and p.distance_to(world.player) < 270:
 		var tag := "E  交易" if world.near_terminal() else "交易终端"
-		label(p + Vector2(0, 37), tag, 15, GOLD)
+		label(p + Vector2(0, 40 if world.player.y < p.y - 18 else -70), tag, 16, GOLD)
 
 
 func draw_device(d: Actors.Device, p: Vector2) -> void:
@@ -241,24 +241,24 @@ func draw_device(d: Actors.Device, p: Vector2) -> void:
 
 func draw_hunter(p: Vector2) -> void:
 	var moving: bool = world.movement != Vector2.ZERO
-	var stride := sin(clock * 18.0) if moving else 0.0
-	var bounce := absf(stride) * 4.0 + sin(clock * 3.8)
+	var stride: int = [0, 1, 0, -1][int(clock * 11) % 4] if moving else 0
+	var bounce := absi(stride) * 4 if moving else (int(clock * 2.4) % 2) * 2
 	var recoil: float = sin(world.recoil / .22 * PI)
-	var angle: float = stride * .06 + recoil * world.facing.x * .14
+	var angle := 0.0
 	if world.roll_timer > 0:
-		angle += TAU * world.roll_timer / .23 * signf(world.roll_direction.x + .01)
+		angle = snappedf(TAU * world.roll_timer / .23, PI / 4) * signf(world.roll_direction.x + .01)
 	Art.shadow(self, p + Vector2(0, 8), 21)
 	draw_set_transform(p + Vector2(0, 6), 0, Vector2(1, .55))
-	draw_arc(Vector2.ZERO, 24, 0, TAU, 38, Color("#ffdb8d"), 2, true)
+	draw_arc(Vector2.ZERO, 24, 0, TAU, 38, Color("#ffdb8d"), 2, false)
 	draw_set_transform(Vector2.ZERO)
 	var tint := Color.WHITE
 	if world.invulnerable > 0:
 		tint = Color(1.5, 1.35, 1.1, .78 + sin(clock * 35.0) * .2)
-		draw_arc(p, 31, -PI, PI, 46, GOLD, 1.8, true)
-	var feet := p + Vector2(0, 15 - bounce) + Vector2(world.facing) * recoil * 6
+		draw_arc(p, 31, -PI, PI, 46, GOLD, 1.8, false)
+	var feet := p + Vector2(stride * 2, 16 - bounce) + Vector2(world.facing) * recoil * 6
 	if world.roll_timer > 0:
 		feet += (Vector2.DOWN.rotated(angle) - Vector2.DOWN) * 25
-	Art.sprite(self, world.hero, feet, 67 - 4.0 * recoil, world.facing.x < 0, tint, angle, 1.0 + .06 * recoil)
+	Art.sprite(self, world.hero, feet, 68, world.facing.x < 0, tint, angle)
 	var pin := p - Vector2(0, 66 + bounce)
 	draw_colored_polygon(PackedVector2Array([pin + Vector2(-6, 0), pin + Vector2(6, 0), pin + Vector2(0, 8)]), GOLD)
 
@@ -272,21 +272,21 @@ func draw_alert(b: Actors.Beast) -> void:
 		draw_line(b.p, end, Color(RED, .19 + progress * .22), r * 2.0)
 		var side := b.aim.orthogonal() * r
 		for edge: Vector2 in [side, -side]:
-			draw_line(b.p + edge, end + edge, RED, 2, true)
+			draw_line(b.p + edge, end + edge, RED, 2, false)
 		draw_dashed_line(b.p, end, Color("#ffc790"), 2, 8)
 		zone(end, r, RED, .19)
 		zone(b.p, r + 7, RED, .15)
-		draw_arc(b.p, r + 7, -PI/2, -PI/2 + TAU * progress, 48, GOLD, 5, true)
+		draw_arc(b.p, r + 7, -PI/2, -PI/2 + TAU * progress, 48, GOLD, 5, false)
 	if b.windup > 0:
 		var radius: float = world.hunt.stomp_radius(b)
 		zone(b.p, radius, RED, .23)
-		draw_arc(b.p, radius * (1.0 - b.windup / 1.25), 0, TAU, 64, Color("#ffb886"), 4, true)
+		draw_arc(b.p, radius * (1.0 - b.windup / 1.25), 0, TAU, 64, Color("#ffb886"), 4, false)
 
 
 func draw_beast(b: Actors.Beast) -> void:
 	var h: float = BEAST_H[b.kind] * (1.24 if b.elite else 1.0)
 	var active := b.stun <= 0.0 and b.charge <= 0.0 and b.windup <= 0.0
-	var walk := sin(clock * b.speed * .149 + b.p.x * .043) if active else 0.0
+	var walk: int = [0, 1, 0, -1][int(clock * b.speed * .10 + b.p.x * .007) % 4] if active else 0
 	var tint := Color.WHITE.lerp(Color("#ababcf"), night * .28)
 	if b.charge > 0 or b.enraged:
 		tint = Color(1.5, .7, .55)
@@ -299,9 +299,8 @@ func draw_beast(b: Actors.Beast) -> void:
 		draw_arc(b.p, b.radius + 9, 0, TAU, 28, Color("#ffb84a"), 2)
 	if b.charge < 0:
 		draw_line(b.p, b.p - b.aim * 48, Color(RED, .43), 24)
-	var p := b.p + Vector2(0, b.radius * .8 - absf(walk) * 3)
-	Art.sprite(self, 19 if b.kind == 5 else 5 + b.kind, p, h, b.facing.x < 0, tint,
-		walk * .054 + b.flash * .8, 1.0 + .05 * walk)
+	var p := b.p + Vector2(walk * 2, b.radius * .8 - absi(walk) * 3) - b.facing * snappedf(b.flash * 38, 2)
+	Art.sprite(self, 19 if b.kind == 5 else 5 + b.kind, p, h, b.facing.x < 0, tint)
 	if b.hp < b.max_hp or b.elite or b.kind == 5:
 		bar(p - Vector2(0, h + 6), h * .78, b.hp / b.max_hp, Color("#ff6947") if not b.elite else GOLD)
 	if b.stun > 0 or b.elite:
@@ -309,7 +308,7 @@ func draw_beast(b: Actors.Beast) -> void:
 
 
 func beacon(b: Actors.Beast) -> void:
-	var inner := Rect2(-position + Vector2(107, 129), get_viewport_rect().size - Vector2(214, 248))
+	var inner := Rect2(-position + Vector2(107, 129), world.get_viewport_rect().size - Vector2(214, 248))
 	if inner.has_point(b.p):
 		return
 	var v := b.p - inner.get_center()
@@ -328,23 +327,23 @@ func draw_projectile(s: Actors.Shot) -> void:
 		var t := s.age / (s.age + maxf(s.remaining, .001))
 		var p := s.p - Vector2(0, sin(t * PI) * 76)
 		Art.shadow(self, s.p, 9)
-		draw_arc(s.target, 11, 0, TAU, 18, GOLD, 1.6, true)
+		draw_arc(s.target, 11, 0, TAU, 18, GOLD, 1.6, false)
 		draw_circle(p, 10, INK)
 		draw_circle(p, 8, Color("#cc592a"))
 		draw_circle(p - Vector2(1, 6), 4, GOLD)
 		sparks(p, 7, 3)
 	elif s.kind == Combat.SPIT:
-		draw_line(s.p, s.p - s.velocity.normalized() * 23, Color("#ee502f96"), 8, true)
+		draw_line(s.p, s.p - s.velocity.normalized() * 23, Color("#ee502f96"), 8, false)
 		draw_circle(s.p, 10, Color("#79211f"))
 		draw_circle(s.p, 8, RED)
 		draw_circle(s.p, 5, Color("#fff6ae"))
 	else:
 		var dir := s.velocity.normalized()
 		var color := MINT if s.kind in [Combat.PIN, Combat.THORN] else GOLD
-		draw_line(s.p - dir * 30, s.p, INK, 5, true)
-		draw_line(s.p - dir * 24, s.p, color, 2.4, true)
+		draw_line(s.p - dir * 30, s.p, INK, 5, false)
+		draw_line(s.p - dir * 24, s.p, color, 2.4, false)
 		for side in [-1, 1]:
-			draw_line(s.p, s.p - dir.rotated(.47 * side) * 9, color, 2, true)
+			draw_line(s.p, s.p - dir.rotated(.47 * side) * 9, color, 2, false)
 
 
 func draw_effect(m: Actors.Mark) -> void:
@@ -361,42 +360,41 @@ func draw_effect(m: Actors.Mark) -> void:
 			var angle := m.to.angle() + (t - .5) * .75
 			for i in 5:
 				draw_arc(p, r * (.55 + i * .1 + t * .08), angle - 1.52, angle + 1.52, 32,
-					Color(m.color, fade * (.18 + .15 * i)), 2.8 if i == 4 else 8, true)
-			draw_arc(p, r * (.95 + t * .08), angle - 1.32, angle + 1.32, 28, Color("#fff8e5", fade), 3, true)
+					Color(m.color, fade * (.18 + .15 * i)), 2.8 if i == 4 else 8, false)
+			draw_arc(p, r * (.95 + t * .08), angle - 1.32, angle + 1.32, 28, Color("#fff8e5", fade), 3, false)
 		"line", "chain":
 			var line := PackedVector2Array([p])
 			if m.kind == "chain":
 				for i in range(1, 7):
 					line.append(p.lerp(m.to, i / 7.0) + p.direction_to(m.to).orthogonal() * 8 * sin(i * 13.7 + clock * 48))
 			line.append(m.to)
-			draw_polyline(line, Color(col, fade * .3), r * 3.1, true)
-			draw_polyline(line, col, r, true)
-			draw_polyline(line, Color("#fff5c3", fade), 1.3, true)
+			draw_polyline(line, Color(col, fade * .3), r * 3.1, false)
+			draw_polyline(line, col, r, false)
+			draw_polyline(line, Color("#fff5c3", fade), 1.3, false)
 		"ring", "blast", "net":
 			var radius := r * (1 - fade * fade * .9)
 			draw_circle(p, radius, Color(m.color, fade * .17))
-			draw_arc(p, radius, 0, TAU, 56, col, 1 + fade * 4, true)
+			draw_arc(p, radius, 0, TAU, 56, col, 1 + fade * 4, false)
 			if m.kind == "blast":
-				draw_arc(p, radius * .74, 0, TAU, 40, Color("#ffd599", fade), 6, true)
+				draw_arc(p, radius * .74, 0, TAU, 40, Color("#ffd599", fade), 6, false)
 				for i in 13:
 					var dir := Vector2.from_angle(TAU * i / 13)
-					draw_line(p + dir * radius * .83, p + dir * radius * (1.12 + sin(i)*.12), col, 3.2, true)
+					draw_line(p + dir * radius * .83, p + dir * radius * (1.12 + sin(i)*.12), col, 3.2, false)
 			if m.kind == "net":
 				for i in 5:
 					var axis := Vector2.from_angle(PI * i / 5)
-					draw_line(p + axis * radius, p - axis * radius, col, 1.7, true)
-					draw_arc(p, radius * i * .2, 0, TAU, 10, col, 1.2, true)
+					draw_line(p + axis * radius, p - axis * radius, col, 1.7, false)
+					draw_arc(p, radius * i * .2, 0, TAU, 10, col, 1.2, false)
 		_:
 			for i in 8:
 				var shift := Vector2.from_angle(i * TAU / 8 + p.x) * r * (1.5 + .42 * sin(i))
-				draw_line(p + shift * t * .6, p + shift * t, col, 1 + 3 * fade, true)
+				draw_line(p + shift * t * .6, p + shift * t, col, 1 + 3 * fade, false)
 
 
 func draw_construction() -> void:
 	if world.mode != "play":
 		return
-	var mouse := get_local_mouse_position()
-	var cell: Vector2i = world.terrain.cell_at(mouse)
+	var cell: Vector2i = world.pointer_cell()
 	var kind: int = world.selected_build
 	var p: Vector2 = world.terrain.center(cell)
 	var col := MINT
@@ -407,7 +405,7 @@ func draw_construction() -> void:
 				var location: Vector2i = world.terrain.cell_at(world.player) + Vector2i(x, y)
 				var center: Vector2 = world.terrain.center(location)
 				if center.distance_to(world.player) < Rules.BUILD_REACH and world.terrain.inside(location):
-					draw_rect(Rect2(center - diff/2, diff), Color("#fff3bd34"), false, 1)
+					draw_rect(Rect2(center - diff/2, diff), Color("#fff3bd34"), false, 2)
 		if world.build_error(kind, cell) != "":
 			col = RED
 		draw_rect(Rect2(p - diff/2, diff), Color(col, .31))
@@ -424,9 +422,7 @@ func draw_construction() -> void:
 
 
 func label(p: Vector2, content: String, size: int, color: Color) -> void:
-	var at := (p + Vector2(-170, size * .38)).round()
-	draw_string_outline(face, at, content, HORIZONTAL_ALIGNMENT_CENTER, 340, size, 5, Color(INK, color.a))
-	draw_string(face, at, content, HORIZONTAL_ALIGNMENT_CENTER, 340, size, color)
+	labels.append([p + position, content, size, color])
 
 
 func bar(p: Vector2, width: float, ratio: float, col: Color) -> void:
@@ -437,14 +433,14 @@ func bar(p: Vector2, width: float, ratio: float, col: Color) -> void:
 
 func zone(p: Vector2, r: float, col: Color, opacity: float) -> void:
 	draw_circle(p, r, Color(col, opacity))
-	draw_arc(p, r, 0, TAU, 64, Color(col, .86), 1.8, true)
+	draw_arc(p, r, 0, TAU, 64, Color(col, .86), 1.8, false)
 
 
 func sparks(p: Vector2, r: float, count: int) -> void:
 	for i in count:
 		var t := fposmod(i * .37 + clock * 1.13, 1.0)
 		var loc := p + Vector2(sin(i * 37.2 + t) * r * .9, -r * t * 2.65)
-		draw_circle(loc, (1.0 - t) * 3, Color(GOLD, 1.0 - t))
+		draw_rect(Rect2(loc, Vector2.ONE * (4 if t < .4 else 2)), Color(GOLD, 1.0 - t))
 
 
 func halo(p: Vector2, r: float, col: Color) -> void:

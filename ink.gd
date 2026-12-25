@@ -4,38 +4,36 @@ const Rules = preload("res://rules.gd")
 const Art = preload("res://glyphs.gd")
 const Actors = preload("res://actors.gd")
 const CANVAS := Rect2(0, 0, 1280, 720)
-const BLACK := Color("#081417")
-const PAPER := Color("#ffedc8")
-const GOLD := Color("#f7c579")
-const DIM := Color("#c7bda6")
-const RULE := Color("#95764e")
-const MOSS := Color("#95dcc2")
-const VERMILION := Color("#b44425")
-const EMBER := Color("#ff925c")
+const BLACK := Color("#0b1020")
+const PAPER := Color("#fff3cf")
+const GOLD := Color("#ffcb65")
+const DIM := Color("#d2c8ae")
+const RULE := Color("#98714b")
+const MOSS := Color("#78e6bd")
+const VERMILION := Color("#b33a20")
+const EMBER := Color("#ff9b56")
+const PIXEL = preload("res://art/font/unifont.otf")
 
 var world
-var body := SystemFont.new()
-var bold := SystemFont.new()
-var ink := SystemFont.new()
-var brush := SystemFont.new()
+var body: Font = PIXEL
+var bold := FontVariation.new()
+var ink := FontVariation.new()
 var buttons: Dictionary = {}
 var shade := GradientTexture2D.new()
 
 
 func _ready() -> void:
 	size = CANVAS.size
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	bold.base_font = PIXEL
+	bold.spacing_glyph = 1
+	ink.base_font = PIXEL
+	ink.spacing_glyph = 3
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	body.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", "WenQuanYi Zen Hei"])
-	bold.font_names = body.font_names
-	bold.font_weight = 700
-	ink.font_names = PackedStringArray(["STKaiti", "KaiTi", "STSong", "Songti SC", "Noto Serif CJK SC", "SimSun"])
-	ink.font_weight = 700
-	brush.font_names = PackedStringArray(["STXingkai", "STXinwei", "KaiTi", "Noto Serif CJK SC", "SimSun"])
 	shade.gradient = Gradient.new()
 	shade.gradient.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0)])
 	shade.fill_to = Vector2(1, 0)
-	shade.width = 512
+	shade.width = 64
 	shade.height = 2
 
 
@@ -65,24 +63,40 @@ func hot(id: String) -> bool:
 	return buttons.has(id) and buttons[id].is_hovered() and not buttons[id].disabled
 
 
+# 汉字占 16 × 16，拉丁字符占半格。所有字号都按整倍数绘制。
 func writing(s: String, x: float, y: float, px: int = 16, color: Color = PAPER,
 		width: float = -1, font: Font = null, outline: int = 0, align: int = HORIZONTAL_ALIGNMENT_CENTER) -> void:
 	if font == null:
 		font = body
 	if width < 0:
 		align = HORIZONTAL_ALIGNMENT_LEFT
-	var at := Vector2(x, y + (font.get_ascent(px) - font.get_descent(px)) * .5).round()
-	if outline:
-		draw_string_outline(font, at, s, align, width, px, outline, Color(BLACK, .76))
-	draw_string(font, at, s, align, width, px, color)
+	var size_px := 16 if px < 25 else (32 if px < 40 else 48)
+	if width > 0 and font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x > width:
+		font = body
+		if size_px > 16 and font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x > width:
+			size_px -= 16
+	var at := Vector2(x, y + (font.get_ascent(size_px) - font.get_descent(size_px)) * .5).round()
+	if outline > 0:
+		var offset := 1 if size_px == 16 else 2
+		for dir: Vector2 in [Vector2.LEFT, Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2(1, 2)]:
+			draw_string(font, at + dir * offset, s, align, width, size_px, Color(BLACK, color.a))
+	if px >= 19:
+		draw_string(font, at + Vector2(1, 2), s, align, width, size_px, Color(BLACK, color.a * .86))
+	if px >= 25:
+		draw_string(font, at + Vector2.RIGHT, s, align, width, size_px, color)
+	draw_string(font, at, s, align, width, size_px, color)
 
 
 func lines(s: String, box: Rect2, px: int, col: Color, spacing: float, center: bool = false) -> void:
 	var y := box.position.y
 	for segment in s.split("\n"):
 		var row := ""
+		var line_width := box.size.x
+		var text_width := body.get_string_size(segment, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+		if text_width > line_width and text_width < line_width * 1.4:
+			line_width = ceilf(text_width * .59)
 		for glyph in segment:
-			if body.get_string_size(row + glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > box.size.x and not row.is_empty():
+			if body.get_string_size(row + glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > line_width and not row.is_empty():
 				writing(row, box.position.x, y, px, col, box.size.x if center else -1)
 				row = ""
 				y += spacing
@@ -91,25 +105,38 @@ func lines(s: String, box: Rect2, px: int, col: Color, spacing: float, center: b
 		y += spacing
 
 
-func frame(box: Rect2, fill: Color = Color("#0f1d1df5"), edge: Color = RULE, cut: float = 7) -> void:
-	var a := box.position
-	var b := box.end
-	var pts := PackedVector2Array([a + Vector2(cut, 0), Vector2(b.x - cut, a.y), Vector2(b.x, a.y + cut),
-		b - Vector2(0, cut), b - Vector2(cut, 0), Vector2(a.x + cut, b.y), Vector2(a.x, b.y - cut), a + Vector2(0, cut)])
-	draw_colored_polygon(pts, fill)
-	pts.append(pts[0])
-	draw_polyline(pts, edge, 1.2, true)
+func frame(box: Rect2, fill: Color = Color("#101e29fc"), edge: Color = RULE, cut: float = 7) -> void:
+	var unit := 2.0 if cut <= 4.0 else 3.0
+	var r := Rect2(box.position.round(), box.size.round())
+	if fill.a > 0:
+		pixel_box(Rect2(r.position + Vector2(0, 3), r.size).grow(2), BLACK, unit)
+		pixel_box(r, edge, unit)
+		pixel_box(r.grow(-2), fill, unit)
+		var inside := r.grow(-3)
+		draw_rect(Rect2(inside.position + Vector2(unit * 2, 0), Vector2(inside.size.x - unit * 4, 2)), Color(edge.lightened(.17), .22))
+		draw_rect(Rect2(inside.position.x + unit*2, inside.end.y - 3, inside.size.x - unit*4, 3), Color(BLACK, .44))
+	else:
+		draw_rect(r, edge, false, 2)
+
+
+func pixel_box(r: Rect2, c: Color, u: float) -> void:
+	draw_rect(Rect2(r.position.x, r.position.y + u*2, r.size.x, r.size.y - u*4), c)
+	for side in [false, true]:
+		var y := r.end.y - u*2 if side else r.position.y
+		draw_rect(Rect2(r.position.x + u*2, y + (u if side else 0.0), r.size.x - u*4, u), c)
+		draw_rect(Rect2(r.position.x + u, y + (0.0 if side else u), r.size.x - u*2, u), c)
 
 
 func trim(box: Rect2, color: Color, length: float = 16.0) -> void:
-	for dir in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
-		var at: Vector2 = box.get_center() + box.size * .5 * dir
-		draw_line(at, at - Vector2(length * dir.x, 0), color, 2)
-		draw_line(at, at - Vector2(0, length * dir.y), color, 2)
+	for dir: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		var at := (box.get_center() + box.size * .5 * dir).round()
+		draw_line(at - Vector2(3 * dir.x, 0), at - Vector2(length * dir.x, 0), color, 4)
+		draw_line(at - Vector2(0, 3 * dir.y), at - Vector2(0, length * dir.y), color, 4)
+		draw_rect(Rect2(at - dir * 3 - Vector2(2, 2), Vector2(4, 4)), color)
 
 
 func line_mark(x: float, y: float, length: float, color: Color = RULE) -> void:
-	draw_line(Vector2(x, y), Vector2(x + length, y), color, 1, true)
+	draw_line(Vector2(x, y), Vector2(x + length, y), color, 2, false)
 	Art.diamond(self, Vector2(x, y), 3.4, color)
 	Art.diamond(self, Vector2(x + length, y), 3.4, color)
 
@@ -123,9 +150,9 @@ func button_face(id: String, caption: String, primary: bool = false, px: int = 1
 	var b: Button = buttons[id]
 	var box := b.get_rect()
 	var hi := hot(id)
-	var fill := Color("#273330") if hi else Color("#142424f5")
+	var fill := Color("#29414b") if hi else Color("#142330f5")
 	if primary:
-		fill = Color("#ce5328") if hi else VERMILION
+		fill = Color("#ec5b27") if hi else Color("#c34a22")
 	var line := GOLD if hi or primary else RULE
 	if b.disabled:
 		line = Color("#55594d")
@@ -133,7 +160,9 @@ func button_face(id: String, caption: String, primary: bool = false, px: int = 1
 		col = Color("#868c7e")
 	frame(box, fill, line, minf(7, box.size.y * .17))
 	if primary:
-		frame(box.grow(-4), Color.TRANSPARENT, Color(GOLD, .47), 5)
+		var top := box.position + Vector2(8, 4)
+		draw_rect(Rect2(top, Vector2(box.size.x - 16, 4)), Color("#ff9251"))
+		draw_rect(Rect2(top.x, box.end.y - 9, box.size.x - 16, 5), Color("#812a23"))
 		Art.diamond(self, Vector2(box.position.x + 21, box.get_center().y), 5, GOLD)
 		Art.diamond(self, Vector2(box.end.x - 21, box.get_center().y), 5, GOLD)
 	writing(caption, box.position.x, box.get_center().y, px, col, box.size.x, ink if px > 18 else bold)
@@ -145,7 +174,9 @@ func meter(box: Rect2, progress: float, col: Color) -> void:
 	fill.size.x *= clampf(progress, 0, 1)
 	draw_rect(fill, col)
 	if fill.size.x > 1:
-		draw_line(fill.position, fill.position + Vector2(fill.size.x, 0), Color("#ffefbb80"), 1.4)
+		draw_rect(Rect2(fill.position, Vector2(fill.size.x, 2)), Color("#ffefbb86"))
+		if fill.size.y >= 8:
+			draw_rect(Rect2(fill.position.x, fill.end.y - 3, fill.size.x, 3), Color(BLACK,.24))
 
 
 func backdrop() -> void:
@@ -154,7 +185,7 @@ func backdrop() -> void:
 
 func heading(title: String, y: float, width: float = 430) -> void:
 	writing(title, 0, y, 43, PAPER, 1280, ink, 4)
-	var offset := ink.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 43).x * .5 + 34
+	var offset := ink.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 48).x * .5 + 34
 	for sign_x in [-1, 1]:
 		var start: float = 640 + offset * sign_x
 		line_mark(start, y, (width - offset) * sign_x)

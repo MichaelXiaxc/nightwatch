@@ -27,6 +27,9 @@ var loot_rolls := RandomNumberGenerator.new()
 var terrain := Terrain.new()
 var combat := Combat.new()
 var field: FieldView
+var field_pixels := SubViewport.new()
+var field_screen := Sprite2D.new()
+var cursor := Vector2.ZERO
 var ui: Interface
 var soundbook: Soundbook
 
@@ -83,9 +86,25 @@ var neighbors: Dictionary = {}
 
 func _ready() -> void:
 	rng.randomize()
+	cursor = get_local_mouse_position()
+	# 战场在 640 × 360 画布中绘制，每个地图格正好 21 像素。
+	# 碰撞、选址、寻路和界面仍使用 1280 × 720 的逻辑坐标。
+	field_pixels.name = "PixelField"
+	field_pixels.size = Vector2i(640, 360)
+	field_pixels.disable_3d = true
+	field_pixels.snap_2d_transforms_to_pixel = true
+	field_pixels.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	field_pixels.gui_disable_input = true
+	add_child(field_pixels)
+	field_pixels.canvas_transform = Transform2D.IDENTITY.scaled(Vector2(.5, .5))
 	field = FieldView.new()
 	field.world = self
-	add_child(field)
+	field_pixels.add_child(field)
+	field_screen.centered = false
+	field_screen.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	field_screen.scale = Vector2(2, 2)
+	field_screen.texture = field_pixels.get_texture()
+	add_child(field_screen)
 	soundbook = Soundbook.new()
 	add_child(soundbook)
 	ui = Interface.new()
@@ -196,14 +215,24 @@ func camera_center(view: Vector2) -> Vector2:
 	return player.clamp(space, Vector2(Rules.MAP * Rules.CELL) - space)
 
 
+func _input(event: InputEvent) -> void:
+	# 鼠标事件已由根视口换算到界面坐标，预览、下单和维护共用同一格。
+	if event is InputEventMouse:
+		cursor = event.position
+
+
+func pointer_cell() -> Vector2i:
+	return terrain.cell_at(cursor - field.position)
+
+
 func frame_field() -> void:
-	field.visible = mode != "title"
-	if not field.visible:
+	field_screen.visible = mode != "title"
+	if not field_screen.visible:
 		return
 	var view := get_viewport_rect().size
 	var focus := camera_center(view)
 	var kick := Vector2(sin(ambience * 145.0), cos(ambience * 106.0)) * shake
-	field.position = (view * .5 - focus + kick).round()
+	field.position = (view * .5 - focus + kick).snapped(Vector2(2, 2))
 	field.queue_redraw()
 
 
@@ -304,7 +333,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif key == KEY_R:
 				dismantle()
 			elif key == KEY_F:
-				enhance(terrain.cell_at(field.get_local_mouse_position()))
+				enhance(pointer_cell())
 			elif key == KEY_Q:
 				combat.cast(self)
 			elif key == KEY_SPACE:
@@ -331,8 +360,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			pick_bonus(key - KEY_1)
 	if event is InputEventMouseButton and event.pressed and mode == "play":
 		if event.button_index == MOUSE_BUTTON_LEFT and selected_build >= 0:
-			var transform := field.get_global_transform_with_canvas().affine_inverse()
-			place_device(terrain.cell_at(transform * event.position))
+			place_device(pointer_cell())
 		elif event.button_index == MOUSE_BUTTON_RIGHT and selected_build >= 0:
 			selected_build = -1
 			ui.refresh()
@@ -816,7 +844,7 @@ func enhance(cell: Vector2i) -> bool:
 
 
 func dismantle() -> void:
-	var cell := terrain.cell_at(field.get_local_mouse_position())
+	var cell := pointer_cell()
 	var device: Actors.Device = devices.get(cell)
 	if device == null or device.starter or player.distance_to(terrain.center(cell)) > Rules.BUILD_REACH:
 		note("将鼠标指向身边自己建的设施，再按 R。")

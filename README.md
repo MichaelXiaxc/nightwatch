@@ -1,16 +1,16 @@
 # 苔火守夜 · Nightwatch
 
-在苍岭守过八分钟，猎杀暮山角王。这是一款中文单人俯视角生存建造游戏，用 Godot 4.7.2 和 GDScript 制作。
+在苍岭守过八分钟，猎杀暮山角王。这是一款中文像素风俯视角单人生存建造游戏，用 Godot 4.7.2 和 GDScript 制作。
 
 **一份经验，两种用法。** 带着兽群绕营地一圈，捡到的萤石可以让武器更快觉醒，也可以趁兽潮到来前买一台弩炮。怪物会绕开有缺口的围墙。故意留出通道，把地雷、捕网和陶炮放在它们必经的路上。
 
-![标题与五位猎人](docs/nightwatch/title.png)
+![像素版标题与五位猎人](docs/nightwatch/title.png)
 
 [实现与代码对照](docs/nightwatch/CODE.md) · [75 局模拟原始数据](docs/nightwatch/balance.csv) · [美术与声音来源](docs/nightwatch/ART.md)
 
 ## 开始游戏
 
-Windows 独立版双击 `Nightwatch.exe`。从源码运行时，用 Godot 4.7.2 标准版导入根目录 [project.godot](project.godot)，等首次资源导入完成后按 F5。游戏使用系统中文字体。建议开启声音，兽潮前有音效提示。
+Windows 独立版双击 `Nightwatch.exe`。从源码运行时，用 Godot 4.7.2 标准版导入根目录 [project.godot](project.godot)，等首次资源导入完成后按 F5。像素版内置 [GNU Unifont](art/font/OFL.txt) 中文点阵字体。建议开启声音，兽潮前有音效提示。
 
 | 场景 | 操作 |
 | --- | --- |
@@ -25,6 +25,8 @@ Windows 独立版双击 `Nightwatch.exe`。从源码运行时，用 Godot 4.7.2 
 **第一局建议**　选择石斧手。出生后按 E 花 6 枚代币买猎弩，按 3 在南侧开口内布置。用自带的两段栅墙缩窄入口，留下通道。沿着墙外游走吸取经验，听到兽吼后看小地图上的橙色标记，提前至少 5 秒埋雷。红色长条出现时横向翻滚。
 
 ![林地战斗与冲撞预警](docs/nightwatch/play.png)
+
+战场按 640 × 360 绘制，再以最近邻方式放大两倍。文字、背囊和选项在 1280 × 720 的界面上独立绘制，便于在战斗中看清数字与提示。
 
 ## 五位猎人和十条专精路线
 
