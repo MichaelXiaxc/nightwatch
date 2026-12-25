@@ -28,11 +28,12 @@ func shot(name: String) -> void:
 
 
 func click(point: Vector2) -> void:
+	# Input.parse_input_event 使用窗口坐标，测试点位按 1280 × 720 逻辑画布给出。
 	for pressed in [true, false]:
 		var event := InputEventMouseButton.new()
 		event.button_index = MOUSE_BUTTON_LEFT
-		event.position = point
-		event.global_position = point
+		event.position = root.get_final_transform() * point
+		event.global_position = event.position
 		event.pressed = pressed
 		Input.parse_input_event(event)
 		await process_frame
@@ -71,7 +72,7 @@ func capture() -> void:
 	expect(game.loadout[0] == 3 and game.loadout[2] == 1 and game.coins == 1, "Two purchases debit coins exactly once")
 	await key(KEY_3)
 	var move := InputEventMouseMotion.new()
-	move.position = Vector2(722, 477)
+	move.position = root.get_final_transform() * Vector2(722, 477)
 	move.global_position = move.position
 	Input.parse_input_event(move)
 	await shot("dusk-grid")
