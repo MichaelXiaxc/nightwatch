@@ -8,6 +8,18 @@ const FieldView = preload("res://field_view.gd")
 const Interface = preload("res://interface.gd")
 const Soundbook = preload("res://soundbook.gd")
 
+const Hunt = preload("res://hunt.gd")
+const Offerings = preload("res://offerings.gd")
+
+var hunt := Hunt.new()
+var rerolls := 2
+var skill_cd := 0.0
+var recoil := 0.0
+var shake := 0.0
+var flash := 0.0
+var harvest := 0
+var fires: Array[Actors.Device] = []
+var simulation := false
 var rng := RandomNumberGenerator.new()
 var spawning := RandomNumberGenerator.new()
 var upgrade_rolls := RandomNumberGenerator.new()
@@ -55,12 +67,10 @@ var selected_build := -1
 var boss_started := false
 var boss_felled := false
 var dawn_at := 0.0
-var ui_cd := 0.0
 var ambience := 0.0
 var world_seed := 0
 var hint := ""
 var hint_time := 0.0
-var phase_message_time := 0.0
 var beasts: Array[Actors.Beast] = []
 var devices: Dictionary = {}
 var loot: Array[Actors.Loot] = []
@@ -93,6 +103,14 @@ func reset_run(role: int, seed_override: int = 0) -> void:
 	spawning.seed = world_seed ^ 0x55b86270
 	upgrade_rolls.seed = world_seed ^ 0x942b5fc1
 	loot_rolls.seed = world_seed ^ 0xba3d1a95
+	hunt.reset(world_seed)
+	fires.clear()
+	rerolls = 2
+	harvest = 0
+	recoil = 0.0
+	skill_cd = 0.0
+	shake = 0.0
+	flash = 0.0
 	hero = role
 	time = 0.0
 	level = 1
@@ -126,7 +144,6 @@ func reset_run(role: int, seed_override: int = 0) -> void:
 	boss_felled = false
 	dawn_at = 0.0
 	hint_time = 0.0
-	phase_message_time = 4.9
 	beasts.clear()
 	devices.clear()
 	loot.clear()
@@ -146,9 +163,18 @@ func reset_run(role: int, seed_override: int = 0) -> void:
 func start(role: int) -> void:
 	reset_run(role)
 	mode = "play"
+	opening_pack()
 	ui.show_run()
 	sound("camp")
 	frame_field()
+
+
+func opening_pack() -> void:
+	# 入口附近有一小群苔鼠，玩家有时间进行第一笔交易。
+	for offset: Vector2i in [Vector2i(-6, 1), Vector2i(-2, 5), Vector2i(2, 6), Vector2i(6, -1), Vector2i(1, -6)]:
+		var cell := Rules.CAMP + offset
+		if not terrain.blocked(cell):
+			spawn_beast(0, terrain.center(cell))
 
 
 func title() -> void:
@@ -159,17 +185,25 @@ func title() -> void:
 
 func _process(delta: float) -> void:
 	ambience += delta
+	if mode == "play":
+		shake = maxf(0, shake - 22.0 * delta)
 	frame_field()
-	if mode != "title":
-		ui_cd -= delta
-		if ui_cd <= 0.0:
-			ui_cd = 0.09
-			ui.refresh()
+	ui.queue_redraw()
+
+
+func camera_center(view: Vector2) -> Vector2:
+	var space := view * .5 - Vector2(183, 154)
+	return player.clamp(space, Vector2(Rules.MAP * Rules.CELL) - space)
 
 
 func frame_field() -> void:
+	field.visible = mode != "title"
+	if not field.visible:
+		return
 	var view := get_viewport_rect().size
-	field.position = view * Vector2(0.5, 0.50) - player
+	var focus := camera_center(view)
+	var kick := Vector2(sin(ambience * 145.0), cos(ambience * 106.0)) * shake
+	field.position = (view * .5 - focus + kick).round()
 	field.queue_redraw()
 
 
@@ -179,7 +213,7 @@ func _physics_process(delta: float) -> void:
 	var direction := Vector2(
 		float(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)),
 		float(Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)))
-	advance(delta, direction.limit_length())
+	advance(delta * (0.40 if selected_build >= 0 else 1.0), direction.limit_length())
 
 
 func advance(dt: float, direction: Vector2) -> void:
@@ -187,8 +221,10 @@ func advance(dt: float, direction: Vector2) -> void:
 		return
 	var old_phase := Rules.phase(time)
 	time += dt
+	skill_cd = maxf(0.0, skill_cd - dt)
+	recoil = maxf(0.0, recoil - dt)
+	flash = maxf(0.0, flash - dt)
 	hint_time = maxf(0.0, hint_time - dt)
-	phase_message_time = maxf(0.0, phase_message_time - dt)
 	invulnerable = maxf(0.0, invulnerable - dt)
 	roll_rest = maxf(0.0, roll_rest - dt)
 	if roll_timer > 0.0:
@@ -202,7 +238,6 @@ func advance(dt: float, direction: Vector2) -> void:
 			player = terrain.slide(player, movement * float(Rules.HEROES[hero].pace) * mult("speed") * dt, 11.0)
 	heal((0.50 + 0.035 * (level - 1) + bonus("regen")) * dt)
 	if Rules.phase(time) != old_phase:
-		phase_message_time = 4.7
 		sound("night")
 	if boss_felled:
 		tick_loot(dt)
@@ -212,7 +247,7 @@ func advance(dt: float, direction: Vector2) -> void:
 			ui.show_result(true)
 		return
 	if time >= supply_at:
-		var payment := 4 + Rules.phase(time)
+		var payment := 4 + mini(1, Rules.phase(time))
 		coins += payment
 		supply_at += 42.0
 		note("运来 %d 枚基建代币" % payment, 2.8)
@@ -223,6 +258,8 @@ func advance(dt: float, direction: Vector2) -> void:
 	if mode != "play":
 		return
 	combat.tick(self, dt)
+	if mode != "play":
+		return
 	tick_devices(dt)
 	tick_loot(dt)
 	for i in range(beasts.size() - 1, -1, -1):
@@ -244,8 +281,16 @@ func tick_marks(dt: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		var key: Key = event.physical_keycode
-		if mode == "play":
+		var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
+		if key == KEY_M:
+			ui.toggle_audio()
+			return
+		if key == KEY_F11:
+			ui.toggle_screen()
+			return
+		if mode == "title":
+			ui.title_key(key)
+		elif mode == "play":
 			if key == KEY_E:
 				if near_terminal():
 					mode = "shop"
@@ -258,6 +303,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				select_device(key - KEY_1)
 			elif key == KEY_R:
 				dismantle()
+			elif key == KEY_F:
+				enhance(terrain.cell_at(field.get_local_mouse_position()))
+			elif key == KEY_Q:
+				combat.cast(self)
 			elif key == KEY_SPACE:
 				begin_roll(movement)
 			elif key == KEY_ESCAPE:
@@ -270,7 +319,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mode == "shop" and key in [KEY_E, KEY_ESCAPE]:
 			resume()
 		elif mode == "pause" and key == KEY_ESCAPE:
-			resume()
+			if ui.guide:
+				ui.close_guide()
+			else:
+				resume()
+		elif mode == "level" and key == KEY_R:
+			reroll()
+		elif mode in ["win", "loss"] and key in [KEY_ESCAPE, KEY_ENTER]:
+			title()
 		elif mode == "level" and key in [KEY_1, KEY_2, KEY_3]:
 			pick_bonus(key - KEY_1)
 	if event is InputEventMouseButton and event.pressed and mode == "play":
@@ -284,7 +340,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func resume() -> void:
 	mode = "play"
-	ui.show_run()
+	if not simulation:
+		ui.show_run()
 
 
 func bonus(key: String) -> float:
@@ -319,18 +376,26 @@ func begin_roll(direction: Vector2) -> bool:
 	roll_rest = 2.4
 	invulnerable = maxf(invulnerable, 0.27)
 	mark("spark", player, Vector2.ZERO, 25.0, 0.25, Color("#e2d2a2"))
+	if perks.has("trail"):
+		var ember := Actors.Ember.new()
+		ember.p = player
+		ember.power = power() * (0.16 + 0.04 * float(perks.trail))
+		ember.radius = 75.0 * mult("reach")
+		embers.append(ember)
 	sound("roll")
 	return true
 
 
 func hurt_player(damage: float) -> void:
-	if invulnerable > 0.0 or mode != "play":
+	if invulnerable > 0.0 or mode != "play" or boss_felled:
 		return
 	var armor := bonus("armor") + float(Rules.HEROES[hero].get("armor", 0.0))
 	var reduction := 100.0 / (100.0 + armor)
 	var taken := maxf(1.0, damage - bonus("defense")) * reduction * (1.0 - bonus("resist"))
 	hp = maxf(0.0, hp - taken)
 	invulnerable = 0.62
+	flash = 0.34
+	shake = 4.0
 	mark("number", player - Vector2(0, 26), Vector2.ZERO, 0.0, 0.58, Color("#ff987c"), "−%d" % roundi(taken))
 	sound("hurt")
 	if hp <= 0.0:
@@ -346,6 +411,8 @@ func note(message: String, duration: float = 2.3) -> void:
 
 func mark(kind: String, point: Vector2, to: Vector2, radius: float, duration: float,
 		color: Color, label: String = "") -> void:
+	if simulation:
+		return
 	if marks.size() >= 200:
 		marks.pop_front()
 	var effect := Actors.Mark.new()
@@ -365,20 +432,7 @@ func sound(kind: String) -> void:
 
 
 func tick_spawns(dt: float) -> void:
-	if time >= Rules.NIGHT and not boss_started:
-		boss_started = true
-		spawn_beast(5)
-		note("暮山角王进入林地。击败它，守住这个长夜。", 5.0)
-	spawn_cd -= dt
-	if spawn_cd > 0.0:
-		return
-	spawn_cd += Rules.spawn_period(time)
-	if beasts.size() >= 180:
-		return
-	var kind := Rules.enemy_kind(time, spawning)
-	spawn_beast(kind)
-	if time > 78.0 and spawning.randf() < 0.18 + 0.18 * minf(time / Rules.NIGHT, 1.0):
-		spawn_beast(Rules.enemy_kind(time, spawning))
+	hunt.tick(self, dt)
 
 
 func spawn_beast(kind: int, at: Vector2 = Vector2(-1.0, -1.0)) -> Actors.Beast:
@@ -402,7 +456,8 @@ func spawn_beast(kind: int, at: Vector2 = Vector2(-1.0, -1.0)) -> Actors.Beast:
 
 func spawn_point(for_boss: bool) -> Vector2:
 	var view := get_viewport_rect().size
-	var outer := Rect2(player - view * 0.5, view).grow(22.0)
+	var focus := camera_center(view)
+	var outer := Rect2(focus - view * 0.5, view).grow(22.0)
 	var best := player
 	var best_score := -INF
 	for attempt in 80:
@@ -447,16 +502,20 @@ func tick_beasts(dt: float) -> void:
 			continue
 		var offset := player - beast.p
 		var distance := offset.length()
-		if tick_charge(beast, distance, body, dt):
+		if hunt.stomp(self, beast, distance, dt) or tick_charge(beast, distance, body, dt):
 			continue
 		var cell := terrain.cell_at(beast.p)
 		var next := terrain.next_cell(cell)
 		var to_wall: Actors.Device = terrain.walls.get(next)
 		var goal := player if next == cell else terrain.center(next)
+		# 接近窄口时先与本格中线对齐，避免身体卡在拐角。
+		if next != cell and not terrain.clear_body(beast.p.move_toward(goal, 19.0), body):
+			goal = terrain.center(cell)
 		var direct := distance < 318.0 and terrain.line_blocker(beast.p, player).x == -1
 		if direct and (next == cell or terrain.clear_body(beast.p.move_toward(player, minf(distance, 30.0)), body)):
 			goal = player
-		if beast.kind == 3 and direct and distance <= 236.0:
+		var repel := fire_direction(beast)
+		if beast.kind == 3 and direct and distance <= 236.0 and repel.is_zero_approx():
 			tick_spitter(beast, offset, distance)
 			if distance > 137.0:
 				continue
@@ -474,7 +533,6 @@ func tick_beasts(dt: float) -> void:
 				beast.attack = 0.78
 				hurt_player(beast.damage)
 			continue
-		var repel := fire_direction(beast)
 		var direction := beast.p.direction_to(goal)
 		if repel != Vector2.ZERO:
 			direction = (repel * 1.75 + direction.orthogonal() * 0.63).normalized()
@@ -511,9 +569,7 @@ func fire_direction(beast: Actors.Beast) -> Vector2:
 	if beast.kind in [2, 5]:
 		return Vector2.ZERO
 	var repel := Vector2.ZERO
-	for device: Actors.Device in devices.values():
-		if device.kind != 7:
-			continue
+	for device in fires:
 		var offset := beast.p - terrain.center(device.cell)
 		if offset.length_squared() < pow(float(Rules.BUILDS[7].radius), 2.0):
 			repel += Vector2.UP if offset.is_zero_approx() else offset.normalized()
@@ -566,9 +622,20 @@ func on_kill(beast: Actors.Beast) -> void:
 	var drop := Actors.Loot.new()
 	drop.p = beast.p
 	drop.xp = beast.xp
-	if beast.kind in [2, 3, 4] and loot_rolls.randf() < 0.09:
+	if beast.kind in [2, 3, 4] and loot_rolls.randf() < 0.055:
 		drop.coins = 1
+	if perks.has("harvest"):
+		harvest += 1
+		if harvest >= Rules.harvest_goal(perks.harvest):
+			harvest = 0
+			attract_all()
+			drop.latch = true
+	if beast.elite:
+		drop.coins = 2
+		drop.magnet = true
 	if beast.kind == 5:
+		attract_all()
+		drop.latch = true
 		drop.coins = 5
 		boss_felled = true
 		dawn_at = time + 2.4
@@ -576,6 +643,12 @@ func on_kill(beast: Actors.Beast) -> void:
 		sound("level")
 	loot.append(drop)
 	mark("fall", beast.p, beast.facing, beast.radius, 0.43, Rules.ENEMIES[beast.kind].color)
+
+
+func attract_all() -> void:
+	for shard in loot:
+		shard.latch = true
+	mark("ring", player, Vector2.ZERO, 245.0, 0.68, Color("#9fffe6"))
 
 
 func tick_loot(dt: float) -> void:
@@ -591,6 +664,9 @@ func tick_loot(dt: float) -> void:
 			xp += drop.xp
 			total_xp += drop.xp
 			coins += drop.coins
+			if drop.magnet:
+				attract_all()
+				note("引萤石   ·   收集林中全部经验")
 			loot.remove_at(i)
 			picked = true
 	if picked:
@@ -606,7 +682,7 @@ func construction_capacity() -> int:
 
 
 func construction_multiplier() -> float:
-	return 1.0 + Rules.craft_rank(invest) * 0.16
+	return 1.0 + Rules.craft_rank(invest) * Rules.CRAFT_BONUS
 
 
 func buy(kind: int, pay_with_xp: bool) -> bool:
@@ -614,17 +690,19 @@ func buy(kind: int, pay_with_xp: bool) -> bool:
 		return false
 	var data: Dictionary = Rules.BUILDS[kind]
 	if pay_with_xp:
-		if xp < data.xp:
+		var price := Rules.trade_price(kind, level)
+		if xp < price:
 			return false
-		xp -= data.xp
-		xp_spent += data.xp
+		xp -= price
+		xp_spent += price
 	else:
 		if coins < data.coin:
 			return false
 		coins -= data.coin
 		coins_spent += data.coin
 	loadout[kind] += 1
-	ui.refresh_shop()
+	if not simulation:
+		ui.refresh_shop()
 	sound("trade")
 	return true
 
@@ -693,6 +771,8 @@ func add_device(kind: int, cell: Vector2i, starter: bool = false) -> Actors.Devi
 	device.timer = data.period if kind in [1, 6] else 0.30
 	device.starter = starter
 	devices[cell] = device
+	if kind == 7:
+		fires.append(device)
 	if kind == 0:
 		terrain.walls[cell] = device
 		terrain.dirty = true
@@ -703,11 +783,36 @@ func add_device(kind: int, cell: Vector2i, starter: bool = false) -> Actors.Devi
 
 func remove_device(device: Actors.Device) -> void:
 	devices.erase(device.cell)
+	if device.kind == 7:
+		fires.erase(device)
 	if device.kind == 0:
 		terrain.walls.erase(device.cell)
 		terrain.dirty = true
 	if not device.starter:
 		load_used -= Rules.BUILDS[device.kind].load
+
+
+func enhance(cell: Vector2i) -> bool:
+	var d: Actors.Device = devices.get(cell)
+	if mode != "play" or not d or d.kind not in [2, 3, 4, 5] or d.tier >= 2:
+		note("指向一座未满级的炮台、捕网或推击器，按 F 强化。")
+		return false
+	if terrain.center(cell).distance_to(player) > Rules.BUILD_REACH:
+		note("离设施太远了。")
+		return false
+	var cost := 3 + 2 * d.tier
+	if coins < cost:
+		note("强化需要 %d 枚基建代币" % cost)
+		return false
+	d.tier += 1
+	coins -= cost
+	coins_spent += cost
+	d.max_hp += 28
+	d.hp = d.max_hp
+	mark("ring", terrain.center(cell), Vector2.ZERO, 47, 0.33, Color("#ffce78"))
+	note("%s升至 %d 级，耐久已补满" % [Rules.BUILDS[d.kind].name, d.tier + 1])
+	sound("trade")
+	return true
 
 
 func dismantle() -> void:
@@ -754,9 +859,9 @@ func tick_devices(dt: float) -> void:
 		var target := combat.nearest(self, point, seek, kind != 1)
 		if target == null:
 			continue
-		device.timer = data.period
+		device.timer = data.period / (1.0 + 0.12 * device.tier)
 		var before := kills
-		var strength := float(data.power)
+		var strength := float(data.power) * (1.0 + 0.24 * device.tier)
 		match kind:
 			1:
 				remove_device(device)
@@ -782,86 +887,24 @@ func tick_devices(dt: float) -> void:
 		device_kills += kills - before
 
 
-func available_stats() -> Array:
-	var pool := []
-	for entry in Rules.STATS:
-		if bonus(entry[0]) < entry[5] - 0.001:
-			pool.append(entry)
-	return pool
-
-
-func stat_choice(entry: Array) -> Dictionary:
-	var grade := Rules.rarity(level, upgrade_rolls)
-	var value := minf(entry[3] * Rules.STRENGTH[grade], entry[5] - bonus(entry[0]))
-	var amount := ("%.1f%%" % (value * 100.0)) if entry[4] == "%" else ("%.2f" % value).rstrip("0").rstrip(".")
-	return {"type":"stat","key":entry[0],"name":entry[1],"desc":"%s +%s" % [entry[2], amount],"value":value,"grade":grade}
-
-
-func perk_choice(entry: Array) -> Dictionary:
-	var grade := Rules.rarity(level, upgrade_rolls)
-	var existing: float = perks.get(entry[0], 0.0)
-	var value := minf(Rules.STRENGTH[grade], 4.5 - existing)
-	var annotation: String
-	match String(entry[0]):
-		"bounce":
-			annotation = " | 弹射威力 %.0f%% → %.0f%%" % [0.0 if existing <= 0.0 else (0.16 + 0.13 * existing) * 100, (0.16 + 0.13 * (existing + value)) * 100]
-		"burst":
-			annotation = " | 尸爆威力 %.0f%% → %.0f%%" % [0.0 if existing <= 0.0 else (0.17 + 0.12 * existing) * 100, (0.17 + 0.12 * (existing + value)) * 100]
-		_:
-			annotation = " | 每 %.1f 秒发射" % (5.3 / (1.0 + 0.28 * (existing + value)))
-	return {"type":"trait","key":entry[0],"name":entry[1],"desc":entry[2] + annotation,"value":value,"grade":grade}
-
-
-func branch_choice(path: int) -> Dictionary:
-	var grade := Rules.rarity(level, upgrade_rolls)
-	var entry: Array = Rules.HEROES[hero].branches[path]
-	var value: float = Rules.STRENGTH[grade] * 0.72
-	var description: String = entry[1]
-	if branch >= 0:
-		description += "\n专精强度 %.1f → %.1f" % [branch_power, branch_power + value]
-	else:
-		description += "\n起始专精强度 %.1f，可继续深修。" % value
-	return {"type":"branch","key":path,"name":entry[0] if branch < 0 else entry[0] + " · 深修","desc":description,"value":value,"grade":grade}
-
-
 func open_level() -> void:
 	xp -= Rules.xp_required(level)
 	level += 1
 	heal(max_hp() * 0.20)
 	mode = "level"
-	choices.clear()
-	var stats_pool := available_stats()
-	var traits_pool := []
-	for entry in Rules.TRAITS:
-		if perks.get(entry[0], 0.0) < 4.499:
-			traits_pool.append(entry)
-	if level >= 3 and branch < 0:
-		choices.append(branch_choice(0))
-		choices.append(branch_choice(1))
-		if not stats_pool.is_empty():
-			choices.append(stat_choice(stats_pool.pop_at(upgrade_rolls.randi_range(0, stats_pool.size() - 1))))
-	elif branch >= 0 and branch_steps < Rules.BRANCH_MAX:
-		choices.append(branch_choice(branch))
-	if not stats_pool.is_empty() and choices.size() < 3:
-		var useful := stats_pool.filter(func(entry: Array) -> bool:
-			return entry[0] in ["attack", "crit", "amp", "haste", "reach"] if level == 2 else true)
-		var entry: Array = useful[upgrade_rolls.randi_range(0, useful.size() - 1)]
-		choices.append(stat_choice(entry))
-		stats_pool.erase(entry)
-	if not traits_pool.is_empty() and choices.size() < 3:
-		choices.append(perk_choice(traits_pool.pop_at(upgrade_rolls.randi_range(0, traits_pool.size() - 1))))
-	while choices.size() < 3 and not stats_pool.is_empty():
-		choices.append(stat_choice(stats_pool.pop_at(upgrade_rolls.randi_range(0, stats_pool.size() - 1))))
-	while choices.size() < 3 and not traits_pool.is_empty():
-		choices.append(perk_choice(traits_pool.pop_at(upgrade_rolls.randi_range(0, traits_pool.size() - 1))))
-	var remedies := [
-		{"type":"restore","key":"heal","name":"回气","desc":"回复 50% 最大生命。","value":0.5,"grade":0},
-		{"type":"restore","key":"coins","name":"营火馈赠","desc":"获得 4 枚基建代币。","value":4,"grade":0},
-		{"type":"restore","key":"mine","name":"随身绊火","desc":"背囊获得 1 枚地雷。","value":1,"grade":0}]
-	while choices.size() < 3:
-		choices.append(remedies.pop_front())
-	ui.show_level()
+	Offerings.draw(self)
+	if not simulation:
+		ui.show_level()
 	sound("level")
+
+
+func reroll() -> void:
+	if mode != "level" or rerolls < 1:
+		return
+	rerolls -= 1
+	Offerings.draw(self)
+	ui.show_level()
+	sound("trade")
 
 
 func pick_bonus(index: int) -> void:

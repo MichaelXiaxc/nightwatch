@@ -3,357 +3,450 @@ extends Node2D
 const Rules = preload("res://rules.gd")
 const Actors = preload("res://actors.gd")
 const Combat = preload("res://combat.gd")
-const Glyphs = preload("res://glyphs.gd")
-const SHADOW := Color(0.04, 0.075, 0.06, 0.43)
-const IVORY := Color("#e8d9b4")
-const GRASS := [Color("#394a35"), Color("#3d503a"), Color("#3c4c36"), Color("#3b4e38"), Color("#415039")]
-const EARTH := [Color("#5b543a"), Color("#575239"), Color("#5c563e"), Color("#61583f"), Color("#5a533c")]
-const INK := Color("#203127")
-const MOSS := Color("#9ece99")
+const Art = preload("res://glyphs.gd")
+const Forest = preload("res://art/forest.gdshader")
+const INK := Color("#152022")
+const GOLD := Color("#ffc77b")
+const MINT := Color("#8ce5cb")
+const RED := Color("#ff532e")
+const MAP_SIZE := Vector2(Rules.MAP * Rules.CELL)
+const PROP_H := [129, 109, 122, 59, 57, 47]
+const BEAST_H := [39, 38, 62, 38, 53, 120]
+const DEVICE_H := [47, 24, 54, 53, 46, 45, 38, 46]
 
 var world
-var small_font: Font = ThemeDB.fallback_font
+var view: Rect2
+var camp: Vector2
+var mat := ShaderMaterial.new()
+var face := SystemFont.new()
+var clock := 0.0
+var night := 0.0
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	face.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC"])
+	face.font_weight = 700
+	camp = world.terrain.center(Rules.CAMP)
+	mat.shader = Forest
+	mat.set_shader_parameter("map_size", MAP_SIZE)
+	mat.set_shader_parameter("camp", camp)
+	var floor_plane := Sprite2D.new()
+	floor_plane.material = mat
+	floor_plane.centered = false
+	floor_plane.z_index = -2
+	floor_plane.texture = Art.GROUND
+	floor_plane.region_enabled = true
+	floor_plane.region_rect = Rect2(Vector2.ZERO, MAP_SIZE + Vector2(1600, 1000))
+	floor_plane.position = Vector2(-800, -500)
+	mat.set_shader_parameter("origin", floor_plane.position)
+	add_child(floor_plane)
 
 
 func _draw() -> void:
-	if world == null:
-		return
-	var view := Rect2(-position, get_viewport_rect().size)
-	draw_rect(view, Color("#172820"))
-	draw_ground(view)
-	draw_terminal()
+	clock = world.time
+	night = smoothstep(60.0, 465.0, clock)
+	view = Rect2(-position, get_viewport_rect().size).grow(150.0)
+	mat.set_shader_parameter("hunter", world.player)
+	mat.set_shader_parameter("night", night)
+	mat.set_shader_parameter("wind", clock * .28)
+	draw_grounds()
+	draw_loot()
 	for ember: Actors.Ember in world.embers:
-		draw_circle(ember.p, ember.radius, Color(0.95, 0.45, 0.27, 0.12))
-		draw_arc(ember.p, ember.radius * 0.83, 0.0, TAU, 31, Color(0.98, 0.57, 0.37, 0.29), 1.1, true)
-	for device: Actors.Device in world.devices.values():
-		var point: Vector2 = world.terrain.center(device.cell)
-		if view.grow(110.0).has_point(point):
-			draw_device(point, device)
-	for drop: Actors.Loot in world.loot:
-		if view.grow(16.0).has_point(drop.p):
-			draw_drop(drop)
-	for beast: Actors.Beast in world.beasts:
-		if beast.hp > 0.0 and view.grow(63.0).has_point(beast.p):
-			draw_beast(beast)
+		zone(ember.p, ember.radius, Color("#ff6b22"), 0.19 + sin(clock * 12.0) * .04)
+		sparks(ember.p, ember.radius, 14)
+	var objects: Array = []
+	for cell: Vector2i in world.terrain.rocks:
+		var p: Vector2 = world.terrain.center(cell)
+		if view.has_point(p):
+			objects.append([p.y, 0, cell])
+	for d: Actors.Device in world.devices.values():
+		var p: Vector2 = world.terrain.center(d.cell)
+		if not view.has_point(p):
+			continue
+		if d.kind in [1, 6]:
+			draw_device(d, p)
+		else:
+			if d.kind == 7:
+				zone(p, Rules.BUILDS[7].radius, GOLD, 0.09)
+				halo(p, 76, Color("#ff8e2288"))
+			objects.append([p.y, 1, d])
+	var terminal: Vector2 = world.terrain.center(Rules.TERMINAL)
+	objects.append([terminal.y, 2, terminal])
+	objects.append([world.player.y, 3, world.player])
+	for b: Actors.Beast in world.beasts:
+		if b.hp > 0.0 and view.has_point(b.p):
+			draw_alert(b)
+			objects.append([b.p.y, 4, b])
+	objects.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for obj in objects:
+		match obj[1]:
+			0: draw_obstacle(obj[2])
+			1: draw_device(obj[2], world.terrain.center(obj[2].cell))
+			2: draw_shop(obj[2])
+			3: draw_hunter(obj[2])
+			4: draw_beast(obj[2])
+	for b: Actors.Beast in world.beasts:
+		if b.hp > 0.0 and (b.elite or b.kind == 5):
+			beacon(b)
 	for shot: Actors.Shot in world.shots:
-		if view.grow(32.0).has_point(shot.p):
-			draw_shot(shot)
-	draw_hunter()
-	for mark: Actors.Mark in world.marks:
-		draw_mark(mark)
-	var dusk := clampf(world.time / Rules.NIGHT, 0.0, 1.0)
-	draw_rect(view, Color(0.09, 0.13, 0.17, dusk * 0.21))
-	if world.mode == "play" and world.selected_build >= 0:
-		draw_placement(view)
-	if world.mode == "play" and world.near_terminal():
-		world_label(world.terrain.center(Rules.TERMINAL) + Vector2(0, 28), "E", IVORY)
+		draw_projectile(shot)
+	for effect: Actors.Mark in world.marks:
+		draw_effect(effect)
+	draw_construction()
 
 
-func draw_ground(view: Rect2) -> void:
-	var terrain = world.terrain
-	var first: Vector2i = terrain.cell_at(view.position - Vector2.ONE * 55.0).clamp(Vector2i.ZERO, Rules.MAP - Vector2i.ONE)
-	var last: Vector2i = terrain.cell_at(view.end + Vector2.ONE * 55.0).clamp(Vector2i.ZERO, Rules.MAP - Vector2i.ONE)
-	for y in range(first.y, last.y + 1):
-		for x in range(first.x, last.x + 1):
-			var cell := Vector2i(x, y)
-			var point: Vector2 = terrain.center(cell)
-			var local := cell - Rules.CAMP
-			var scramble := mix_cell(x, y)
-			var camp_floor := absi(local.x) <= 3 and local.y >= -3 and local.y <= 3
-			var path := absi(local.x + wrapi(local.y / 4, -1, 2)) <= 1 and local.y > 3
-			var stony: bool = terrain.rocks.has(cell)
-			var color: Color = EARTH[scramble % 5] if camp_floor or path else GRASS[scramble % 5]
-			if y < 2 or y >= Rules.MAP.y - 2 or x < 2 or x >= Rules.MAP.x - 2:
-				color = color.darkened(0.24)
-			draw_rect(Rect2(point - Vector2.ONE * 21.0, Vector2.ONE * 42.0), color)
-			var speck := point + Vector2((scramble >> 4) % 27 - 13, (scramble >> 8) % 25 - 12)
-			if (scramble >> 2) % 4 != 0:
-				draw_rect(Rect2(speck, Vector2(3.0, 2.0)), color.lightened(0.12))
-				draw_rect(Rect2(speck + Vector2(7, 5), Vector2(2.0, 2.0)), color.darkened(0.13))
-			if not camp_floor and not path and not stony:
-				if scramble % 10 == 0:
-					draw_tuft(speck, color.lightened(0.21), scramble % 3 == 0)
-				elif scramble % 17 == 0:
-					draw_circle(speck, 2.4, Color("#a59467"))
-	for cell: Vector2i in terrain.rocks:
-		if cell.x >= first.x and cell.x <= last.x and cell.y >= first.y and cell.y <= last.y:
-			draw_rock(terrain.center(cell), terrain.rocks[cell], mix_cell(cell.x, cell.y))
-	for i in range(12):
-		var x: float = fposmod(float(i * 127) + world.ambience * (9.0 + i % 4), view.size.x + 20.0)
-		var y: float = fposmod(float(i * 83) + sin(world.ambience * 0.56 + float(i)) * 21.0, view.size.y)
-		var alpha := 0.20 + 0.17 * sin(world.ambience * 1.6 + float(i))
-		draw_circle(view.position + Vector2(x, y), 1.2 + i % 3 * 0.5, Color(0.78, 0.83, 0.53, alpha))
+func draw_grounds() -> void:
+	# 冠层延伸至地图之外，边界内仍是可走的完整格子。
+	for row in 2:
+		for x in range(-2, 37):
+			for y: float in [-32.0 - row * 82.0, MAP_SIZE.y + 78.0 + row * 73.0]:
+				var p := Vector2(72 * x + 39 * row, y + 15 * sin(x * 3.35))
+				if view.has_point(p):
+					Art.prop(self, posmod(x * 13 + row, 3), p, 145 + 16 * sin(x), Color("#778884"))
+		for x: float in [-38.0 - row * 60.0, MAP_SIZE.x + 41.0 + row * 63.0]:
+			for y in range(0, 28):
+				var p := Vector2(x + 16 * sin(y * 23.0), 71 * y + row * 41)
+				if view.has_point(p):
+					Art.prop(self, (y * 7 + row) % 3, p, 158 + sin(y * 11.0) * 17, Color("#778884"))
+	# 木桩与挂旗标出可以通行的南侧入口。
+	camp_details()
+	for sign_x in [-1, 1]:
+		var post := camp + Vector2(sign_x * 146, 143)
+		draw_line(post + Vector2(0, 5), post + Vector2(0, -83), Color("#392719"), 6, true)
+		draw_line(post, post + Vector2(0, -83), Color("#b7864b"), 2, true)
+		var cloth := post + Vector2(0, -79)
+		var wind := Vector2(-sign_x * (38 + sin(clock * 2.5) * 4), 4 * sin(clock * 3.1))
+		draw_colored_polygon(PackedVector2Array([cloth, cloth + wind, cloth + wind + Vector2(9 * sign_x, 12),
+				cloth + wind + Vector2(0, 25), cloth + Vector2(0, 22)]), Color("#9f3424"))
+		Art.diamond(self, cloth + wind * .38 + Vector2(0, 11), 7, GOLD)
+		Art.diamond(self, cloth + wind * .38 + Vector2(0, 11), 3, Color("#9f3424"))
+		draw_line(post + Vector2(0, -78), post + Vector2(0, -90), Color("#3b2716"), 5.2)
+		Art.diamond(self, post + Vector2(0, -89), 8, GOLD, .6)
+		var light := post - Vector2(0, 39)
+		halo(light, 55, Color("#ff96358c"))
+		draw_circle(light, 8, Color("#572410"))
+		draw_circle(light, 6 + sin(clock * 14.0), Color("#ff7d21"))
+		Art.diamond(self, light - Vector2(0,3), 8, Color("#fff7ac"), .55)
+		sparks(light, 7, 3)
+	for i in 45:
+		var p := Vector2(fposmod(i * 311 + clock * 11, 1280), fposmod(i * 233 - clock * 5, 720)) - position
+		p.x += sin(i + clock * 1.3) * 8
+		draw_circle(p, 1.4 + sin(i * 83.0), Color("#fce692", (0.25 + night * .23) * (1.0 + sin(clock + i))))
 
 
-func mix_cell(x: int, y: int) -> int:
-	var mixed: int = ((x + 109) * 73856093) ^ ((y + 73) * 19349663) ^ (world.world_seed & 0xffff)
-	return absi(mixed ^ (mixed >> 11))
+func camp_details() -> void:
+	if not view.grow(260).has_point(camp):
+		return
+	# 浅色石阶和桩影是地表装饰，不占建造格。
+	for i in 37:
+		var p := camp + Vector2(sin(13.7 * i) * 53 + sin(i * .114) * 24, 98 + i * 7)
+		var v := Vector2(8 + 3 * sin(i), .8 + sin(i + 1) * 3)
+		var n := v.orthogonal() * .48
+		var slab := PackedVector2Array([p-v-n*.6, p-n*1.1, p+v-n*.7, p+v*1.2+n*.8, p-v*.6+n])
+		draw_colored_polygon(slab, Color("#58452f51"))
+		draw_line(p-v-n*.6, p+v-n*.7, Color("#ebcd875e"), 1.7, true)
+	var seal := camp + Vector2(0, -38)
+	for radius in [70,77]:
+		draw_arc(seal, radius, 0, TAU, 64, Color("#5726174b"), 2.3, true)
+	for i in 12:
+		var dir := Vector2.from_angle(i * PI / 6)
+		var tangent := dir.orthogonal()
+		var at := seal + dir * 68
+		draw_polyline(PackedVector2Array([at - tangent * 12, at - dir * 9, at + tangent * 12]),
+				Color("#5f301c56"), 2.4, true)
+		Art.diamond(self, seal + dir * 74, 3.6, Color("#f2cb826e"))
+	for cell: Vector2i in world.terrain.walls:
+		var base: Vector2 = world.terrain.center(cell)
+		draw_line(base + Vector2(0, 6), base + Vector2(18, 23), Color("#211f1745"), 32.0, true)
 
 
-func draw_tuft(point: Vector2, color: Color, flower: bool) -> void:
-	Glyphs.line(self, point, point + Vector2(-5, -5), color, 1.3)
-	Glyphs.line(self, point, point + Vector2(2, -8), color, 1.5)
-	Glyphs.line(self, point, point + Vector2(6, -4), color.darkened(0.09), 1.5)
-	if flower:
-		draw_circle(point + Vector2(2, -8), 1.8, Color("#c6b271"))
+func draw_loot() -> void:
+	for drop: Actors.Loot in world.loot:
+		if not view.has_point(drop.p):
+			continue
+		var p := drop.p - Vector2(0, 6 + sin(clock * 4.6 + drop.p.x) * 2)
+		var size := 6.0 if drop.xp <= 9 else 8.0
+		var color := MINT if drop.xp <= 9 else Color("#79c4ff")
+		if drop.coins > 0:
+			color = GOLD
+		if drop.magnet:
+			color = Color("#ffc6ff")
+			size = 11
+			draw_arc(p, 14 + 3 * sin(clock * 5), 0, TAU, 24, color, 1.6, true)
+		Art.shadow(self, drop.p + Vector2(0, 3), size)
+		draw_circle(p, size * 1.52, Color(color, .21))
+		Art.diamond(self, p, size + 1.5, INK, .72)
+		Art.diamond(self, p, size, color, .72)
+		Art.diamond(self, p - Vector2.ONE, size * .53, Color("#f6ffe3"), .55)
 
 
-func draw_rock(point: Vector2, kind: int, seed_value: int) -> void:
-	draw_set_transform(point)
-	draw_rect(Rect2(-17, 8, 34, 11), SHADOW)
-	match kind:
-		0:
-			Glyphs.poly(self, [Vector2(-19,9),Vector2(-20,-1),Vector2(-10,-15),Vector2(4,-19),Vector2(15,-11),Vector2(19,5),Vector2(11,14),Vector2(-10,15)], Color("#687367"))
-			Glyphs.poly(self, [Vector2(-20,-1),Vector2(-10,-15),Vector2(4,-19),Vector2(15,-11),Vector2(4,-5),Vector2(-10,0)], Color("#94967b"))
-			Glyphs.poly(self, [Vector2(-10,0),Vector2(4,-5),Vector2(15,-11),Vector2(19,5),Vector2(11,14),Vector2(3,9)], Color("#536358"))
-			draw_rect(Rect2(-13,-3,13,3),Color("#7d915f"))
-		1:
-			draw_rect(Rect2(-4,-9,8,24),Color("#785b40"))
-			Glyphs.poly(self,[Vector2(-19,-1),Vector2(-12,-15),Vector2(-16,-19),Vector2(-6,-26),Vector2(3,-25),Vector2(10,-19),Vector2(14,-16),Vector2(19,-4),Vector2(15,6),Vector2(2,9),Vector2(-12,7)],Color("#263e30"))
-			Glyphs.poly(self,[Vector2(-14,-13),Vector2(-6,-23),Vector2(2,-22),Vector2(11,-16),Vector2(15,-6),Vector2(4,-8),Vector2(-1,-4)],Color("#506947"))
-			draw_rect(Rect2(-8,-12,9,3),Color("#667b4d"))
-		2:
-			Glyphs.poly(self,[Vector2(-20,5),Vector2(-18,-7),Vector2(-10,-5),Vector2(-7,-15),Vector2(2,-17),Vector2(10,-8),Vector2(17,-11),Vector2(20,1),Vector2(15,13),Vector2(-8,15)],Color("#3f6249"))
-			Glyphs.poly(self,[Vector2(-18,-7),Vector2(-10,-5),Vector2(-7,-15),Vector2(2,-17),Vector2(10,-8),Vector2(2,-3),Vector2(-8,3)],Color("#72905c"))
-			for x in [-11,4,12]:
-				draw_circle(Vector2(x, (seed_value + x) % 7 - 4), 2.1, Color("#c3836f"))
-	draw_set_transform(Vector2.ZERO)
+func draw_obstacle(cell: Vector2i) -> void:
+	var p: Vector2 = world.terrain.center(cell)
+	var kind: int = world.terrain.rocks[cell]
+	var h: float = PROP_H[kind] * (1 + sin(cell.y * 6.7 + cell.x * 8.4) * .17)
+	var tint := Color.WHITE.lerp(Color("#818fa4"), night * .64)
+	if absf(p.x - world.player.x) < h * .52 and p.y > world.player.y and p.y - world.player.y < h:
+		tint.a = .35
+	Art.shadow(self, p, 25 + h * .11)
+	Art.prop(self, kind, p + Vector2(0, 20), h, tint)
 
 
-func draw_terminal() -> void:
-	var point: Vector2 = world.terrain.center(Rules.TERMINAL)
-	draw_set_transform(point)
-	draw_circle(Vector2.ZERO, 29.0, Color(0.83, 0.67, 0.37, 0.12))
-	draw_arc(Vector2.ZERO, 28.0, 0, TAU, 24, Color("#9f8860"), 1.0, true)
-	draw_rect(Rect2(-16, -6, 36, 23), SHADOW)
-	Glyphs.poly(self, [Vector2(-18,12),Vector2(-16,-11),Vector2(-8,-20),Vector2(11,-19),Vector2(17,-10),Vector2(18,12)], Color("#b0a384"))
-	draw_rect(Rect2(-15, 3, 30, 9), Color("#736c56"))
-	draw_rect(Rect2(-12, -8, 24, 11),Color("#3b4735"))
-	var pulse := 0.74 + sin(world.ambience * 3.1) * 0.16
-	draw_circle(Vector2(0, -4), 4.5, Color(1.0, 0.78, 0.37, pulse))
-	Glyphs.line(self, Vector2(-7,-13), Vector2(6,-13), Color("#e6cb92"), 2.0)
-	draw_set_transform(Vector2.ZERO)
+func draw_shop(p: Vector2) -> void:
+	halo(p, 79 + 4 * sin(clock * 5), Color("#e99c3655"))
+	Art.shadow(self, p + Vector2(0, 9), 36)
+	var behind: bool = absf(world.player.x - p.x) < 49 and world.player.y > p.y - 61 and world.player.y < p.y
+	Art.sprite(self, 18, p + Vector2(0, 18), 74, false, Color(Color.WHITE, .42 if behind else 1.0))
+	sparks(p + Vector2(-28, -18), 9, 3)
+	if world.mode == "play" and world.selected_build < 0:
+		var tag := "E  交易" if world.near_terminal() else "交易终端"
+		label(p + Vector2(0, 37), tag, 15, GOLD)
 
 
-func draw_device(point: Vector2, device: Actors.Device) -> void:
-	var color: Color = Rules.BUILDS[device.kind].color
-	draw_set_transform(point)
-	if device.kind == 0:
-		draw_rect(Rect2(-21, -21, 42, 42), Color("#57513b"))
-		draw_rect(Rect2(-21, 8, 42, 13), SHADOW)
-		for i in range(4):
-			var x := -19.0 + i * 10.0
-			var y := -18.0 + (i % 2) * 3.0
-			var wood := color.darkened(0.25 + 0.09 * (i % 2))
-			Glyphs.poly(self,[Vector2(x,14),Vector2(x,y),Vector2(x+4,y-5),Vector2(x+8,y-1),Vector2(x+8,14)],wood)
-			draw_rect(Rect2(x + 1, y, 2, 23), wood.lightened(0.20))
-		draw_rect(Rect2(-20, 1, 40, 4), Color("#69513a"))
-		draw_rect(Rect2(-20, 1, 40, 1), Color("#9b7850"))
-	else:
-		draw_circle(Vector2(0, 7), 19.0, SHADOW)
-		if device.kind == 7:
-			var flicker: float = (sin(world.ambience * 7.0) + 1.0) * 0.025
-			draw_circle(Vector2.ZERO, 100.0, Color(0.92, 0.57, 0.28, 0.035 + flicker))
-			draw_arc(Vector2.ZERO, 101.0, 0.0, TAU, 41, Color(0.96, 0.67, 0.37, 0.17), 1.0, true)
-		elif device.kind == 1:
-			var armed := device.timer <= 0.0
-			draw_arc(Vector2.ZERO, 19, -PI / 2, -PI / 2 + TAU * (1.0 - device.timer / 5.0), 22,
-				Color("#ffc194") if armed else Color("#a9af82"), 1.5, true)
-			if not armed:
-				color = color.darkened(0.38)
+func draw_device(d: Actors.Device, p: Vector2) -> void:
+	var kind := d.kind
+	var h: float = DEVICE_H[kind]
+	var offset := 20 if kind == 0 else 14
+	Art.shadow(self, p + Vector2(0, 9), 22)
+	var tint := Color.WHITE.lerp(Color("#9194ae"), night * .39)
+	if kind == 0:
+		var wear := sin(p.x * .43 + p.y * .14)
+		h += 2.5 * wear
+		tint *= Color.WHITE.darkened(.08 * (1.0 + wear))
+	if kind == 1 and d.timer > 0.0:
+		tint = Color("#aba9a2")
+	if kind not in [1, 6] and absf(p.x - world.player.x) < 33 and p.y - world.player.y < h - 6 and p.y > world.player.y:
+		tint.a = .45
+	var jolt := .0
+	if kind in [2, 3, 4, 5]:
+		var rate: float = Rules.BUILDS[kind].period / (1.0 + .12 * d.tier)
+		jolt = maxf(0, 1 - (rate - d.timer) * 6.0)
+	Art.sprite(self, 10 + kind, p + Vector2(0, offset), h - jolt * 7, kind == 0 and d.cell.x > Rules.CAMP.x, tint)
+	if kind == 1:
+		if d.timer > 0:
+			label(p + Vector2(0, -18), str(ceili(d.timer)), 14, GOLD)
 		else:
-			draw_circle(Vector2.ZERO, 19.0, Color("#514938"))
-			draw_arc(Vector2.ZERO, 18.5, 0.0, TAU, 20, color.darkened(0.5), 1.0, true)
-		Glyphs.build_icon(self, device.kind, color)
-		if device.rice_ready:
-			draw_circle(Vector2(7,-10),8.0,Color(0.86,0.90,0.55,0.18))
-			Glyphs.poly(self,[Vector2(3,-10),Vector2(7,-14),Vector2(11,-11),Vector2(8,-7)],Color("#eef0ad"))
-	if device.hp > 0.0 and device.hp < device.max_hp:
-		draw_rect(Rect2(-14,-27,28,3), INK)
-		draw_rect(Rect2(-14,-27,28 * device.hp / device.max_hp,3), Color("#d5aa75"))
+			draw_circle(p - Vector2(0, 4), 3 + sin(clock * 7), GOLD)
+	elif kind == 6 and d.rice_ready:
+		Art.diamond(self, p + Vector2(0, -32), 13, INK)
+		label(p + Vector2(0, -33), "米", 14, Color("#ddff94"))
+	elif kind == 7:
+		sparks(p, 18, 8)
+	if d.hp < d.max_hp:
+		bar(p - Vector2(0, h - offset + 5), 31, d.hp / d.max_hp, GOLD)
+	for i in d.tier:
+		Art.diamond(self, p + Vector2(i * 9 - 5, 14), 5, INK)
+		Art.diamond(self, p + Vector2(i * 9 - 5, 14), 3.5, GOLD)
+
+
+func draw_hunter(p: Vector2) -> void:
+	var moving: bool = world.movement != Vector2.ZERO
+	var stride := sin(clock * 18.0) if moving else 0.0
+	var bounce := absf(stride) * 4.0 + sin(clock * 3.8)
+	var recoil: float = sin(world.recoil / .22 * PI)
+	var angle: float = stride * .06 + recoil * world.facing.x * .14
+	if world.roll_timer > 0:
+		angle += TAU * world.roll_timer / .23 * signf(world.roll_direction.x + .01)
+	Art.shadow(self, p + Vector2(0, 8), 21)
+	draw_set_transform(p + Vector2(0, 6), 0, Vector2(1, .55))
+	draw_arc(Vector2.ZERO, 24, 0, TAU, 38, Color("#ffdb8d"), 2, true)
 	draw_set_transform(Vector2.ZERO)
+	var tint := Color.WHITE
+	if world.invulnerable > 0:
+		tint = Color(1.5, 1.35, 1.1, .78 + sin(clock * 35.0) * .2)
+		draw_arc(p, 31, -PI, PI, 46, GOLD, 1.8, true)
+	var feet := p + Vector2(0, 15 - bounce) + Vector2(world.facing) * recoil * 6
+	if world.roll_timer > 0:
+		feet += (Vector2.DOWN.rotated(angle) - Vector2.DOWN) * 25
+	Art.sprite(self, world.hero, feet, 67 - 4.0 * recoil, world.facing.x < 0, tint, angle, 1.0 + .06 * recoil)
+	var pin := p - Vector2(0, 66 + bounce)
+	draw_colored_polygon(PackedVector2Array([pin + Vector2(-6, 0), pin + Vector2(6, 0), pin + Vector2(0, 8)]), GOLD)
 
 
-func draw_drop(drop: Actors.Loot) -> void:
-	var point := drop.p + Vector2(0, -2.0 + sin(world.ambience * 4.5 + drop.p.x * 0.07) * 2.4)
-	var tint := Color("#e7cd83") if drop.coins > 0 else Color("#8fdcaa")
-	var size := 6.0 if drop.xp > 12 else 4.8
-	draw_circle(point, size * 2.0, Color(tint, 0.12))
-	Glyphs.poly(self, [point + Vector2(0,-size), point + Vector2(size * 0.8,0), point + Vector2(0,size), point + Vector2(-size * 0.8,0)], tint.darkened(0.13))
-	Glyphs.line(self, point + Vector2(-size * 0.72,0), point + Vector2(0,-size), tint.lightened(0.38), 1.4)
+func draw_alert(b: Actors.Beast) -> void:
+	if b.charge > 0.0:
+		var boss := b.kind == 5
+		var end := b.p + b.aim * (312.0 if boss else 224.0)
+		var r := b.radius + 15
+		var progress := 1.0 - b.charge / (1.06 if boss else .83)
+		draw_line(b.p, end, Color(RED, .19 + progress * .22), r * 2.0)
+		var side := b.aim.orthogonal() * r
+		for edge: Vector2 in [side, -side]:
+			draw_line(b.p + edge, end + edge, RED, 2, true)
+		draw_dashed_line(b.p, end, Color("#ffc790"), 2, 8)
+		zone(end, r, RED, .19)
+		zone(b.p, r + 7, RED, .15)
+		draw_arc(b.p, r + 7, -PI/2, -PI/2 + TAU * progress, 48, GOLD, 5, true)
+	if b.windup > 0:
+		var radius: float = world.hunt.stomp_radius(b)
+		zone(b.p, radius, RED, .23)
+		draw_arc(b.p, radius * (1.0 - b.windup / 1.25), 0, TAU, 64, Color("#ffb886"), 4, true)
 
 
-func draw_hunter() -> void:
-	var point: Vector2 = world.player
-	var face: Vector2 = world.facing
-	var tint: Color = Rules.HEROES[world.hero].color
-	draw_circle(point, 24.0, Color(tint, 0.08))
-	draw_arc(point, 19.0, 0.0, TAU, 30, Color(tint, 0.46), 1.0, true)
-	var bob := sin(world.ambience * 17.0) * 1.8 if world.movement != Vector2.ZERO else 0.0
-	draw_set_transform(point, face.angle() + PI * 0.5)
-	draw_circle(Vector2(0,6),15.0,SHADOW)
-	Glyphs.line(self,Vector2(-5,7),Vector2(-7,13+bob),Color("#473b31"),5.2)
-	Glyphs.line(self,Vector2(5,7),Vector2(7,13-bob),Color("#473b31"),5.2)
-	var cloth := Color("#fff0c9") if world.invulnerable > 0.1 and int(world.ambience * 22.0) % 2 == 0 else tint
-	Glyphs.poly(self,[Vector2(-13,7),Vector2(-9,-8),Vector2(8,-9),Vector2(14,9),Vector2(6,16),Vector2(-5,13)],cloth.darkened(0.24))
-	Glyphs.poly(self,[Vector2(-11,-3),Vector2(-8,-13),Vector2(0,-18),Vector2(8,-14),Vector2(11,-3),Vector2(8,4),Vector2(-7,3)],cloth)
-	draw_rect(Rect2(-6,-11,12,6),Color("#443830"))
-	draw_rect(Rect2(-4,-10,8,3),Color("#dbab83"))
-	Glyphs.line(self,Vector2(11,9),Vector2(21,-7),IVORY,3.0)
-	if world.hero == 0:
-		Glyphs.poly(self,[Vector2(16,-10),Vector2(23,-13),Vector2(26,-7),Vector2(23,-3),Vector2(18,-5)],tint)
-	elif world.hero == 1:
-		Glyphs.line(self,Vector2(20,-5),Vector2(24,-19),tint,2.0)
+func draw_beast(b: Actors.Beast) -> void:
+	var h: float = BEAST_H[b.kind] * (1.24 if b.elite else 1.0)
+	var active := b.stun <= 0.0 and b.charge <= 0.0 and b.windup <= 0.0
+	var walk := sin(clock * b.speed * .149 + b.p.x * .043) if active else 0.0
+	var tint := Color.WHITE.lerp(Color("#ababcf"), night * .28)
+	if b.charge > 0 or b.enraged:
+		tint = Color(1.5, .7, .55)
+	if b.stun > 0.0:
+		tint = Color("#94e3e6")
+	if b.flash > 0:
+		tint = Color(1.9, 1.65, 1.42)
+	Art.shadow(self, b.p + Vector2(0, b.radius * .32), b.radius * 1.22)
+	if b.elite:
+		draw_arc(b.p, b.radius + 9, 0, TAU, 28, Color("#ffb84a"), 2)
+	if b.charge < 0:
+		draw_line(b.p, b.p - b.aim * 48, Color(RED, .43), 24)
+	var p := b.p + Vector2(0, b.radius * .8 - absf(walk) * 3)
+	Art.sprite(self, 19 if b.kind == 5 else 5 + b.kind, p, h, b.facing.x < 0, tint,
+		walk * .054 + b.flash * .8, 1.0 + .05 * walk)
+	if b.hp < b.max_hp or b.elite or b.kind == 5:
+		bar(p - Vector2(0, h + 6), h * .78, b.hp / b.max_hp, Color("#ff6947") if not b.elite else GOLD)
+	if b.stun > 0 or b.elite:
+		label(p - Vector2(0, h + 18), "缚" if b.stun > 0 else "精英", 13, MINT if b.stun > 0 else GOLD)
+
+
+func beacon(b: Actors.Beast) -> void:
+	var inner := Rect2(-position + Vector2(107, 129), get_viewport_rect().size - Vector2(214, 248))
+	if inner.has_point(b.p):
+		return
+	var v := b.p - inner.get_center()
+	var k := maxf(absf(2 * v.x / inner.size.x), absf(2 * v.y / inner.size.y))
+	var p := inner.get_center() + v / k
+	var dir := v.normalized()
+	Art.diamond(self, p, 14, INK)
+	Art.diamond(self, p, 11, RED)
+	Art.diamond(self, p, 6, GOLD)
+	draw_colored_polygon(PackedVector2Array([p + dir * 24, p + dir.rotated(.49) * 15, p + dir.rotated(-.49) * 15]), GOLD)
+	label(p + Vector2(0, 24), "角王" if b.kind == 5 else "精英", 14, GOLD)
+
+
+func draw_projectile(s: Actors.Shot) -> void:
+	if s.kind == Combat.POT:
+		var t := s.age / (s.age + maxf(s.remaining, .001))
+		var p := s.p - Vector2(0, sin(t * PI) * 76)
+		Art.shadow(self, s.p, 9)
+		draw_arc(s.target, 11, 0, TAU, 18, GOLD, 1.6, true)
+		draw_circle(p, 10, INK)
+		draw_circle(p, 8, Color("#cc592a"))
+		draw_circle(p - Vector2(1, 6), 4, GOLD)
+		sparks(p, 7, 3)
+	elif s.kind == Combat.SPIT:
+		draw_line(s.p, s.p - s.velocity.normalized() * 23, Color("#ee502f96"), 8, true)
+		draw_circle(s.p, 10, Color("#79211f"))
+		draw_circle(s.p, 8, RED)
+		draw_circle(s.p, 5, Color("#fff6ae"))
 	else:
-		draw_circle(Vector2(20,-9),4.0,tint)
-	draw_set_transform(Vector2.ZERO)
+		var dir := s.velocity.normalized()
+		var color := MINT if s.kind in [Combat.PIN, Combat.THORN] else GOLD
+		draw_line(s.p - dir * 30, s.p, INK, 5, true)
+		draw_line(s.p - dir * 24, s.p, color, 2.4, true)
+		for side in [-1, 1]:
+			draw_line(s.p, s.p - dir.rotated(.47 * side) * 9, color, 2, true)
 
 
-func draw_beast(beast: Actors.Beast) -> void:
-	var point := beast.p
-	var radius := beast.radius
-	if beast.charge > 0.0:
-		var red := Color("#ef8e71")
-		var max_time := 1.06 if beast.kind == 5 else 0.83
-		var progress := 1.0 - beast.charge / max_time
-		var tip := point + beast.aim * (293.0 if beast.kind == 5 else 225.0)
-		var width := beast.aim.orthogonal() * (26.0 if beast.kind == 5 else 17.0)
-		Glyphs.poly(self, [point - width,point + width,tip + width,tip - width], Color(red, 0.14 + progress * 0.11))
-		Glyphs.line(self, point, tip, Color(red, 0.46), 1.5)
-		draw_circle(tip, 20.0, Color(red, 0.15))
-		draw_arc(tip, 20.0, 0, TAU, 25, Color(red, 0.65), 1.7, true)
-		draw_arc(point, radius + 12, 0, TAU, 30, Color(red, 0.63), 1.4, true)
-		draw_arc(point, radius + 12, -PI / 2.0, -PI / 2.0 + progress * TAU, 28, red, 3.4, true)
-	var color: Color = Rules.ENEMIES[beast.kind].color
-	if beast.flash > 0.0:
-		color = color.lightened(0.62)
-	draw_circle(point + Vector2(1, 7), radius * 0.92, SHADOW)
-	draw_set_transform(point, beast.facing.angle() + PI * 0.5, Vector2.ONE * radius / 15.0)
-	for offset in [Vector2(-9,-4),Vector2(9,-4),Vector2(-7,9),Vector2(7,9)]:
-		draw_circle(offset, 4.2, color.darkened(0.30))
-	Glyphs.poly(self,[Vector2(-10,9),Vector2(-11,-6),Vector2(-6,-12),Vector2(6,-12),Vector2(11,-6),Vector2(10,8),Vector2(5,12),Vector2(-5,12)],color)
-	Glyphs.poly(self,[Vector2(-7,-5),Vector2(-5,-14),Vector2(5,-14),Vector2(8,-5),Vector2(3,1),Vector2(-4,1)],color.lightened(0.13))
-	if beast.kind in [0, 1]:
-		draw_circle(Vector2(-7,-10),4.0,color.darkened(0.20))
-		draw_circle(Vector2(7,-10),4.0,color.darkened(0.20))
-		if beast.kind == 1:
-			for y in [2,6,9]:
-				Glyphs.line(self,Vector2(-6,y+2),Vector2(5,y),IVORY.darkened(0.18),1.4)
-		else:
-			Glyphs.line(self,Vector2(0,10),Vector2(4,18),color.darkened(0.09),2.1)
-	elif beast.kind in [2, 5]:
-		for x in [-1,1]:
-			Glyphs.poly(self,[Vector2(x * 4,-9),Vector2(x * 13,-9),Vector2(x * 14,-19),Vector2(x * 8,-15)],IVORY.darkened(0.08))
-		Glyphs.poly(self,[Vector2(0,-4),Vector2(7,3),Vector2(4,10),Vector2(-5,10),Vector2(-8,4)],color.darkened(0.30))
-		Glyphs.line(self,Vector2(-4,1),Vector2(5,7),color.lightened(0.16),1.3)
-	elif beast.kind == 3:
-		draw_circle(Vector2(-8,1),5.0,Color("#7b9558"))
-		draw_circle(Vector2(8,1),5.0,Color("#7b9558"))
-		draw_rect(Rect2(-5,-15,10,3),Color("#d5d88b"))
-	else:
-		Glyphs.poly(self,[Vector2(-4,-1),Vector2(0,-7),Vector2(6,0),Vector2(5,9),Vector2(0,13),Vector2(-5,7)],color.darkened(0.38))
-		Glyphs.line(self,Vector2(8,-9),Vector2(10,-16),IVORY,2)
-		Glyphs.line(self,Vector2(-8,-9),Vector2(-10,-16),IVORY,2)
-	draw_rect(Rect2(-5,-9,2,2),Color("#ffdf9c"))
-	draw_rect(Rect2(3,-9,2,2),Color("#ffdf9c"))
-	draw_set_transform(Vector2.ZERO)
-	if beast.stun > 0.0:
-		draw_arc(point, radius + 5.0, 0, TAU, 24, Color("#c1dca1"), 1.8, true)
-	if beast.hp < beast.max_hp and beast.kind >= 2:
-		var width := 33.0 if beast.kind < 5 else 66.0
-		var start := point - Vector2(width * 0.5, radius + 10.0)
-		draw_rect(Rect2(start, Vector2(width, 3)), INK)
-		draw_rect(Rect2(start, Vector2(width * beast.hp / beast.max_hp, 3)), Color("#da9875"))
-
-
-func draw_shot(shot: Actors.Shot) -> void:
-	var point := shot.p
-	match shot.kind:
-		Combat.POT:
-			draw_circle(point, 6.0, SHADOW)
-			var progress := shot.age / (shot.age + shot.remaining)
-			var air := point - Vector2(0, sin(progress * PI) * 31.0)
-			draw_circle(air, 8.0, Color(0.92,0.52,0.27,0.23))
-			draw_circle(air, 4.8, Color("#ed9b68"))
-		Combat.SPIT:
-			Glyphs.line(self, point - shot.velocity.normalized() * 13.0, point, Color("#779457"), 5.0)
-			draw_circle(point, 5.2, Color("#d5d889"))
-		_:
-			var color := Color("#acd387") if shot.kind == Combat.THORN else IVORY
-			Glyphs.line(self, point - shot.velocity.normalized() * 16.0, point, color, 2.8)
-			draw_circle(point, 2.7, color.lightened(0.30))
-
-
-func draw_mark(mark: Actors.Mark) -> void:
-	var alpha := clampf(mark.time / mark.life, 0.0, 1.0)
-	var color := Color(mark.color, alpha)
-	var p := mark.p
-	var r := mark.radius
-	match mark.kind:
+func draw_effect(m: Actors.Mark) -> void:
+	var fade := clampf(m.time / m.life, 0, 1)
+	var t := 1.0 - fade
+	var col := Color(m.color, fade)
+	var p := m.p
+	var r := m.radius
+	match m.kind:
 		"number":
-			var size := 17 if mark.label.begins_with("−") else 14
-			var spot := p - Vector2(mark.label.length() * 3.3, (1.0 - alpha) * 23.0)
-			draw_string_outline(small_font, spot, mark.label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 5, Color(0.10,0.15,0.12,alpha))
-			draw_string(small_font, spot, mark.label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
-		"ring", "blast":
-			var spread := r * (0.30 + (1.0 - alpha) * 0.70)
-			draw_circle(p, spread, Color(color, alpha * 0.17))
-			draw_arc(p, spread, 0, TAU, 46, Color(color, alpha * 0.82), 2.8, true)
-			if mark.kind == "blast":
-				draw_arc(p, spread * 0.67, 0, TAU, 27, Color("#ecd5a1", alpha * 0.7), 2.0, true)
-		"line":
-			Glyphs.line(self,p,mark.to,color,r)
+			label(p - Vector2(0, 13 + 32 * t), m.label, 19 if m.label.ends_with("!") else 16,
+				Color(m.color, minf(1, 2.5 * fade)))
 		"swing":
-			var angle := mark.to.angle()
-			var points := PackedVector2Array([p])
-			for i in range(17):
-				points.append(p + Vector2.from_angle(angle - 1.34 + i * 2.68 / 16.0) * r * (0.90 + 0.12 * (1.0 - alpha)))
-			draw_colored_polygon(points, Color(color, 0.28 * alpha))
-			draw_arc(p, r * (0.90 + 0.12 * (1.0 - alpha)), angle - 1.34, angle + 1.34, 21, color, 2.8, true)
-		"chain":
-			var offset := p.direction_to(mark.to).orthogonal() * (8.0 + 6.0 * sin(world.ambience * 45.0))
-			var path := PackedVector2Array([p, p.lerp(mark.to, 0.27) + offset, p.lerp(mark.to, 0.56) - offset, p.lerp(mark.to, 0.73) + offset * 0.5, mark.to])
-			draw_polyline(path, Color(color, alpha * 0.27), r + 5.0, true)
-			draw_polyline(path, color, r, true)
-		"net":
-			draw_circle(p, r, Color(color, alpha * 0.08))
-			draw_arc(p, r, 0, TAU, 35, color, 1.1, true)
-			for i in range(-3,4):
-				var length := sqrt(maxf(0.0, r * r - pow(i * r / 4.0, 2.0)))
-				Glyphs.line(self, p + Vector2(i*r/4.0,-length), p + Vector2(i*r/4.0,length), Color(color, alpha * 0.49), 1.0)
-				Glyphs.line(self, p + Vector2(-length,i*r/4.0), p + Vector2(length,i*r/4.0), Color(color, alpha * 0.49), 1.0)
+			var angle := m.to.angle() + (t - .5) * .75
+			for i in 5:
+				draw_arc(p, r * (.55 + i * .1 + t * .08), angle - 1.52, angle + 1.52, 32,
+					Color(m.color, fade * (.18 + .15 * i)), 2.8 if i == 4 else 8, true)
+			draw_arc(p, r * (.95 + t * .08), angle - 1.32, angle + 1.32, 28, Color("#fff8e5", fade), 3, true)
+		"line", "chain":
+			var line := PackedVector2Array([p])
+			if m.kind == "chain":
+				for i in range(1, 7):
+					line.append(p.lerp(m.to, i / 7.0) + p.direction_to(m.to).orthogonal() * 8 * sin(i * 13.7 + clock * 48))
+			line.append(m.to)
+			draw_polyline(line, Color(col, fade * .3), r * 3.1, true)
+			draw_polyline(line, col, r, true)
+			draw_polyline(line, Color("#fff5c3", fade), 1.3, true)
+		"ring", "blast", "net":
+			var radius := r * (1 - fade * fade * .9)
+			draw_circle(p, radius, Color(m.color, fade * .17))
+			draw_arc(p, radius, 0, TAU, 56, col, 1 + fade * 4, true)
+			if m.kind == "blast":
+				draw_arc(p, radius * .74, 0, TAU, 40, Color("#ffd599", fade), 6, true)
+				for i in 13:
+					var dir := Vector2.from_angle(TAU * i / 13)
+					draw_line(p + dir * radius * .83, p + dir * radius * (1.12 + sin(i)*.12), col, 3.2, true)
+			if m.kind == "net":
+				for i in 5:
+					var axis := Vector2.from_angle(PI * i / 5)
+					draw_line(p + axis * radius, p - axis * radius, col, 1.7, true)
+					draw_arc(p, radius * i * .2, 0, TAU, 10, col, 1.2, true)
 		_:
-			for i in range(6):
-				var direction := Vector2.from_angle(i * TAU / 6.0 + p.x * 0.11)
-				draw_circle(p + direction * r * (1.0 - alpha), maxf(0.5, 3.2 * alpha), color)
+			for i in 8:
+				var shift := Vector2.from_angle(i * TAU / 8 + p.x) * r * (1.5 + .42 * sin(i))
+				draw_line(p + shift * t * .6, p + shift * t, col, 1 + 3 * fade, true)
 
 
-func world_label(point: Vector2, text: String, color: Color) -> void:
-	draw_rect(Rect2(point - Vector2(12, 1),Vector2(24,20)),Color("#293a2d"))
-	draw_rect(Rect2(point - Vector2(12, 1),Vector2(24,20)),Color("#a59169"),false)
-	draw_string(small_font,point + Vector2(-4,14),text,HORIZONTAL_ALIGNMENT_LEFT,-1,13,color)
+func draw_construction() -> void:
+	if world.mode != "play":
+		return
+	var mouse := get_local_mouse_position()
+	var cell: Vector2i = world.terrain.cell_at(mouse)
+	var kind: int = world.selected_build
+	var p: Vector2 = world.terrain.center(cell)
+	var col := MINT
+	if kind >= 0:
+		var diff := Vector2.ONE * Rules.CELL
+		for y in range(-8, 9):
+			for x in range(-8, 9):
+				var location: Vector2i = world.terrain.cell_at(world.player) + Vector2i(x, y)
+				var center: Vector2 = world.terrain.center(location)
+				if center.distance_to(world.player) < Rules.BUILD_REACH and world.terrain.inside(location):
+					draw_rect(Rect2(center - diff/2, diff), Color("#fff3bd34"), false, 1)
+		if world.build_error(kind, cell) != "":
+			col = RED
+		draw_rect(Rect2(p - diff/2, diff), Color(col, .31))
+		draw_rect(Rect2(p - diff/2, diff), col, false, 2)
+		Art.sprite(self, kind + 10, p + Vector2(0, 16), DEVICE_H[kind], false, Color(col, .83))
+	else:
+		var d: Actors.Device = world.devices.get(cell)
+		if d == null or d.starter:
+			return
+		kind = d.kind
+	var radius: float = Rules.BUILDS[kind].radius
+	if radius > 0:
+		zone(p, radius, col, .065)
 
 
-func draw_placement(view: Rect2) -> void:
-	var terrain = world.terrain
-	var cell: Vector2i = terrain.cell_at(get_local_mouse_position())
-	var valid: bool = world.build_error(world.selected_build, cell).is_empty()
-	var color := Color("#bce1af") if valid else Color("#f0947b")
-	var center: Vector2 = terrain.center(cell)
-	var bounds := Rect2(center - Vector2.ONE * 21.0, Vector2.ONE * 42.0)
-	var a: Vector2i = terrain.cell_at(view.position)
-	var b: Vector2i = terrain.cell_at(view.end) + Vector2i.ONE
-	var grid := Color(0.71,0.79,0.58,0.18)
-	for x in range(a.x,b.x):
-		draw_line(Vector2(x * 42.0, view.position.y),Vector2(x * 42.0, view.end.y),grid)
-	for y in range(a.y,b.y):
-		draw_line(Vector2(view.position.x, y * 42.0),Vector2(view.end.x, y * 42.0),grid)
-	draw_arc(world.player, Rules.BUILD_REACH, 0.0, TAU, 64, Color("#aebe9b",0.26), 1.4, true)
-	draw_rect(bounds,Color(color,0.22))
-	draw_rect(bounds,color,false,2.0)
-	draw_set_transform(center)
-	Glyphs.build_icon(self, world.selected_build, color)
-	draw_set_transform(Vector2.ZERO)
-	var reach: float = Rules.BUILDS[world.selected_build].radius
-	if reach > 0.0:
-		draw_arc(center, reach, 0.0, TAU, 46, Color(color,0.56), 1.1, true)
+func label(p: Vector2, content: String, size: int, color: Color) -> void:
+	var at := (p + Vector2(-170, size * .38)).round()
+	draw_string_outline(face, at, content, HORIZONTAL_ALIGNMENT_CENTER, 340, size, 5, Color(INK, color.a))
+	draw_string(face, at, content, HORIZONTAL_ALIGNMENT_CENTER, 340, size, color)
+
+
+func bar(p: Vector2, width: float, ratio: float, col: Color) -> void:
+	var at := (p - Vector2(width * .5, 0)).round()
+	draw_rect(Rect2(at - Vector2.ONE, Vector2(width + 2, 6)), INK)
+	draw_rect(Rect2(at, Vector2(width * clampf(ratio, 0, 1), 4)), col)
+
+
+func zone(p: Vector2, r: float, col: Color, opacity: float) -> void:
+	draw_circle(p, r, Color(col, opacity))
+	draw_arc(p, r, 0, TAU, 64, Color(col, .86), 1.8, true)
+
+
+func sparks(p: Vector2, r: float, count: int) -> void:
+	for i in count:
+		var t := fposmod(i * .37 + clock * 1.13, 1.0)
+		var loc := p + Vector2(sin(i * 37.2 + t) * r * .9, -r * t * 2.65)
+		draw_circle(loc, (1.0 - t) * 3, Color(GOLD, 1.0 - t))
+
+
+func halo(p: Vector2, r: float, col: Color) -> void:
+	for i in range(1, 9):
+		draw_circle(p, r * (i * .125), Color(col, col.a * .13))

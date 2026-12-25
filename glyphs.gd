@@ -1,93 +1,59 @@
 extends RefCounted
 
-const Rules = preload("res://rules.gd")
-const INK := Color("#182720")
-const BONE := Color("#e7cfa0")
+const ATLAS = preload("res://art/sprites.png")
+const TREES = preload("res://art/flora.png")
+const FACES = preload("res://art/hunters.png")
+const LANDSCAPE = preload("res://art/valley.png")
+const GROUND = preload("res://art/earth.png")
 
-static func poly(canvas: CanvasItem, points: Array, color: Color) -> void:
-	canvas.draw_colored_polygon(PackedVector2Array(points), color)
-
-
-static func line(canvas: CanvasItem, a: Vector2, b: Vector2, color: Color, width: float) -> void:
-	canvas.draw_line(a, b, color, width, true)
-
-
-static func icon(canvas: CanvasItem, kind: int, color: Color, building: bool = false) -> void:
-	if building:
-		build_icon(canvas, kind, color)
-		return
-	match kind:
-		0:
-			line(canvas, Vector2(-12, 19), Vector2(8, -11), BONE, 5.0)
-			poly(canvas, [Vector2(1,-19), Vector2(17,-20), Vector2(24,-9), Vector2(15,4), Vector2(6,1), Vector2(9,-9)], color)
-			line(canvas, Vector2(19,-16), Vector2(23,-9), BONE, 2.0)
-		1:
-			line(canvas, Vector2(-15, 17), Vector2(11, -10), color, 5.0)
-			poly(canvas, [Vector2(5,-16),Vector2(22,-24),Vector2(16,-7),Vector2(8,-5)], BONE)
-			line(canvas, Vector2(-2,8), Vector2(-7,2), Color("#b68864"), 4.0)
-		2:
-			canvas.draw_arc(Vector2(-7, 2), 21, -1.37, 1.13, 16, color, 4.0, true)
-			line(canvas, Vector2(-3,-18), Vector2(2,20), BONE, 1.5)
-			line(canvas, Vector2(-14,7), Vector2(17,-4), BONE, 2.0)
-			poly(canvas, [Vector2(12,-9),Vector2(23,-6),Vector2(16,2)], color)
-		3:
-			poly(canvas, [Vector2(-10,-15),Vector2(11,-15),Vector2(9,-9),Vector2(17,-1),Vector2(16,11),Vector2(9,17),Vector2(-7,17),Vector2(-15,10),Vector2(-15,0),Vector2(-8,-9)], color)
-			line(canvas, Vector2(-12,-16), Vector2(12,-16), BONE, 4.0)
-			poly(canvas, [Vector2(-9,9),Vector2(-4,3),Vector2(0,9),Vector2(4,3),Vector2(10,9)], Color("#9b5348"))
-			canvas.draw_circle(Vector2(0,-5), 3.0, BONE)
-		4:
-			canvas.draw_arc(Vector2(0,-13), 6, PI, TAU, 12, BONE, 2.0, true)
-			poly(canvas, [Vector2(-11,-13),Vector2(10,-13),Vector2(12,4),Vector2(17,10),Vector2(-17,10),Vector2(-12,4)], color)
-			line(canvas, Vector2(-16,10),Vector2(16,10),BONE,3.0)
-			canvas.draw_circle(Vector2(0,15),4.0,color)
-			line(canvas, Vector2(-22,1),Vector2(-23,8),color,2.0)
-			line(canvas, Vector2(22,1),Vector2(23,8),color,2.0)
+# 素材保留整张图集；独立裁切框避免错切相邻武器、鹿角与弓弦。
+const FRAMES := [
+	Rect2(0, 6, 280, 280), Rect2(316, 6, 241, 285), Rect2(585, 6, 239, 276),
+	Rect2(865, 4, 240, 281), Rect2(1139, 0, 263, 285),
+	Rect2(0, 309, 280, 241), Rect2(284, 313, 270, 218), Rect2(557, 296, 287, 258),
+	Rect2(844, 343, 269, 188), Rect2(1116, 287, 286, 268),
+	Rect2(12, 565, 247, 260), Rect2(301, 619, 241, 175), Rect2(558, 569, 270, 268),
+	Rect2(847, 567, 258, 258), Rect2(1115, 557, 287, 270), Rect2(0, 842, 276, 277),
+	Rect2(280, 843, 286, 268), Rect2(569, 841, 260, 263), Rect2(835, 840, 282, 270),
+	Rect2(1119, 831, 283, 291)
+]
+const WOODLAND := [
+	Rect2(50, 6, 411, 500), Rect2(513, 13, 501, 484), Rect2(1026, 5, 509, 498),
+	Rect2(9, 561, 483, 400), Rect2(520, 544, 483, 431), Rect2(1027, 547, 504, 413)
+]
+const FACE_X := [2, 357, 711, 1070, 1424]
+const FACE_Y := [267, 287, 289, 286, 284]
 
 
-static func build_icon(canvas: CanvasItem, kind: int, color: Color) -> void:
-	match kind:
-		0:
-			for x in [-11, 0, 11]:
-				var wood := color.darkened(0.16) if x == 0 else color
-				poly(canvas, [Vector2(x-4,13),Vector2(x-4,-11),Vector2(x,-16),Vector2(x+4,-10),Vector2(x+4,13)], wood)
-			line(canvas,Vector2(-16,3),Vector2(16,3),BONE.darkened(0.25),2.0)
-		1:
-			poly(canvas,[Vector2(-15,7),Vector2(-13,-4),Vector2(-4,-9),Vector2(10,-8),Vector2(15,1),Vector2(12,9),Vector2(-7,11)],color)
-			canvas.draw_arc(Vector2(7,-7),8,-2.1,-0.32,8,BONE,2.0,true)
-			canvas.draw_circle(Vector2(14,-13),3.0,Color("#ffcf81"))
-		2:
-			canvas.draw_circle(Vector2(0,5),11.0,color.darkened(0.40))
-			line(canvas,Vector2(-5,13),Vector2(5,-10),BONE,4.0)
-			canvas.draw_arc(Vector2(1,0),14,-2.6,-0.10,13,color,3.0,true)
-			line(canvas,Vector2(-11,-6),Vector2(15,-1),BONE,1.4)
-		3:
-			canvas.draw_rect(Rect2(-13,4,26,10),color.darkened(0.36))
-			poly(canvas,[Vector2(-12,6),Vector2(-8,-7),Vector2(11,-16),Vector2(16,-8),Vector2(4,4)],color)
-			canvas.draw_circle(Vector2(12,-12),4.0,INK)
-			line(canvas,Vector2(-11,13),Vector2(-17,17),BONE.darkened(0.28),2.0)
-			line(canvas,Vector2(11,13),Vector2(17,17),BONE.darkened(0.28),2.0)
-		4:
-			poly(canvas,[Vector2(-17,-7),Vector2(11,-14),Vector2(16,7),Vector2(-12,14)],color.darkened(0.38))
-			for i in range(4):
-				var x := -16.0 + 9.0 * i
-				line(canvas,Vector2(x,-8-2*i),Vector2(x+5,13-2*i),color,1.7)
-				var y := -7.0 + 7.0 * i
-				line(canvas,Vector2(-17+i*1.5,y),Vector2(11+i*1.5,y-7),color,1.7)
-		5:
-			canvas.draw_circle(Vector2(0,0),11.0,color.darkened(0.32))
-			for i in range(3):
-				var angle := i * TAU / 3.0 - PI / 2.0
-				var axis := Vector2.from_angle(angle)
-				line(canvas,axis * 6,axis * 17,color,4.0)
-				line(canvas,axis * 17,axis * 11 + axis.orthogonal() * 5,BONE,2.0)
-		6:
-			canvas.draw_rect(Rect2(-17,-4,34,17),Color("#6d7954"))
-			for x in [-12,0,12]:
-				line(canvas,Vector2(x,11),Vector2(x,-10),color,2.0)
-				line(canvas,Vector2(x,3),Vector2(x-5,-3),BONE,2.0)
-				line(canvas,Vector2(x,-2),Vector2(x+4,-8),color,2.0)
-		7:
-			line(canvas,Vector2(-13,13),Vector2(12,6),BONE.darkened(0.26),5.0)
-			line(canvas,Vector2(13,13),Vector2(-13,6),Color("#976f50"),5.0)
-			poly(canvas,[Vector2(-11,7),Vector2(-12,0),Vector2(-6,-11),Vector2(-3,-5),Vector2(4,-18),Vector2(11,-5),Vector2(12,5),Vector2(5,10),Vector2(-5,10)],color)
-			poly(canvas,[Vector2(-5,6),Vector2(-2,-4),Vector2(2,0),Vector2(5,-6),Vector2(8,5),Vector2(3,8)],BONE)
+static func portrait(c: CanvasItem, id: int, dest: Rect2, tint: Color = Color.WHITE) -> void:
+	var crop := Vector2(346.0, 346.0 * dest.size.y / dest.size.x)
+	var source := Rect2(FACE_X[id], maxf(0, FACE_Y[id] - crop.y * 0.49), crop.x, crop.y)
+	c.draw_texture_rect_region(FACES, dest, source, tint)
+
+
+static func sprite(c: CanvasItem, id: int, feet: Vector2, height: float, flip: bool = false,
+		tint: Color = Color.WHITE, angle: float = 0.0, stretch: float = 1.0) -> void:
+	var source: Rect2 = FRAMES[id]
+	var size := Vector2(height * source.size.x / source.size.y * stretch, height)
+	c.draw_set_transform(feet, angle, Vector2(-1 if flip else 1, 1))
+	c.draw_texture_rect_region(ATLAS, Rect2(-size.x * 0.5, -size.y, size.x, size.y), source, tint)
+	c.draw_set_transform(Vector2.ZERO)
+
+
+static func prop(c: CanvasItem, id: int, feet: Vector2, height: float, tint: Color = Color.WHITE) -> void:
+	var source: Rect2 = WOODLAND[id]
+	var width := height * source.size.x / source.size.y
+	c.draw_texture_rect_region(TREES, Rect2(feet - Vector2(width * .5, height), Vector2(width, height)), source, tint)
+
+
+static func shadow(c: CanvasItem, point: Vector2, width: float, opacity: float = 0.42) -> void:
+	c.draw_set_transform(point, 0, Vector2(1, 0.38))
+	c.draw_circle(Vector2.ZERO, width * 1.24, Color(0.02, 0.024, 0.02, opacity * 0.41), true, -1, true)
+	c.draw_circle(Vector2.ZERO, width, Color(0.02, 0.024, 0.02, opacity), true, -1, true)
+	c.draw_set_transform(Vector2.ZERO)
+
+
+static func diamond(c: CanvasItem, p: Vector2, radius: float, col: Color, aspect: float = 1.0) -> void:
+	var x := Vector2.RIGHT * radius * aspect
+	var y := Vector2.DOWN * radius
+	c.draw_colored_polygon(PackedVector2Array([p-y, p+x, p+y, p-x]), col)

@@ -11,6 +11,8 @@ config_version=5
 [application]
 
 config/name="苔火守夜"
+config/version="2.0.0"
+config/icon="res://art/crest.svg"
 run/main_scene="res://nightwatch.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 

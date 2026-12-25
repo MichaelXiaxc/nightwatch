@@ -6,6 +6,8 @@ const ARROW := 0
 const POT := 1
 const SPIT := 2
 const THORN := 3
+const PIN := 4
+const RETURN_ARROW := 5
 const GLOW := Color("#e7cf9a")
 const FLAME := Color("#ef9762")
 const MOSS := Color("#a6d297")
@@ -51,37 +53,49 @@ func attack(world, target: Actors.Beast) -> void:
 	var size: float = world.mult("reach")
 	var power: float = world.power()
 	var rank: float = world.branch_power
+	var mastered: bool = world.branch_steps >= Rules.BRANCH_MAX
 	var aim: Vector2 = world.player.direction_to(target.p)
 	if aim == Vector2.ZERO:
 		aim = world.facing
 	world.facing = aim
 	world.strikes += 1
+	world.recoil = 0.22
 	world.weapon_cd = Rules.HEROES[hero].period / world.mult("haste")
 	world.mark("spark", world.player + aim * 17.0, Vector2.ZERO, 13.0, 0.14, Rules.HEROES[hero].color)
 	if world.strikes % 2 == 1:
 		world.sound("strike")
 	match hero:
 		0:
-			sweep(world, aim, 123.0 * size, power, 0.0, GLOW)
-			if world.branch == 0 and world.strikes % 3 == 0:
-				blast(world, world.player, 144.0 * size, power * (0.52 + 0.16 * rank), true, "ring", GLOW)
+			sweep(world, aim, world.attack_range(), power, 0.0, GLOW)
+			if world.branch == 0 and world.strikes % (2 if mastered else 3) == 0:
+				blast(world, world.player, 144.0 * size, power * Rules.branch_ratio(0, 0, rank), true, "ring", GLOW)
+				if mastered:
+					for b: Actors.Beast in world.beasts:
+						if b.p.distance_to(world.player) <= 144.0 * size and world.terrain.line_blocker(world.player, b.p).x == -1:
+							stun(b, 0.6)
 			elif world.branch == 1:
-				sweep(world, -aim, 100.0 * size, power * (0.43 + 0.14 * rank), 0.17, FLAME)
+				sweep(world, -aim, 100.0 * size, power * Rules.branch_ratio(0, 1, rank), -1.01 if mastered else 0.17, FLAME)
 		1:
-			lance(world, aim, 172.0 * size, power, world.branch == 1)
+			lance(world, aim, world.attack_range(), power, world.branch == 1)
 			if world.branch == 0:
-				var flank := power * (0.30 + 0.12 * rank)
+				var flank := power * Rules.branch_ratio(1, 0, rank)
 				lance(world, aim.rotated(-0.27), 145.0 * size, flank)
 				lance(world, aim.rotated(0.27), 145.0 * size, flank)
+				if mastered:
+					for angle: float in [-0.57, 0.57]:
+						lance(world, aim.rotated(angle), 148.0 * size, flank)
 		2:
 			var penetrations := 2
 			if world.branch == 1:
 				penetrations += 1 + floori(rank * 0.66)
 			shoot(world, ARROW, world.player, aim, 648.0, power, 455.0 * size, penetrations, world.branch)
 			if world.branch == 0:
-				var flank := power * (0.38 + 0.12 * rank)
+				var flank := power * Rules.branch_ratio(2, 0, rank)
 				shoot(world, ARROW, world.player, aim.rotated(-0.22), 620.0, flank, 411.0 * size, 2)
 				shoot(world, ARROW, world.player, aim.rotated(0.22), 620.0, flank, 411.0 * size, 2)
+				if mastered:
+					for angle: float in [-0.44, 0.44]:
+						shoot(world, ARROW, world.player, aim.rotated(angle), 620.0, flank, 411.0 * size, 2)
 		3:
 			var distance: float = world.player.distance_to(target.p)
 			var lead: Vector2 = target.p + target.facing * minf(distance / 540.0, 0.55) * target.speed * 0.62
@@ -91,7 +105,7 @@ func attack(world, target: Actors.Beast) -> void:
 
 
 func sweep(world, aim: Vector2, reach: float, power: float, dot_limit: float, color: Color) -> void:
-	world.mark("swing", world.player, aim, reach, 0.23, color)
+	world.mark("swing" if dot_limit >= -1.0 else "ring", world.player, aim, reach, 0.23, color)
 	for beast: Actors.Beast in world.beasts:
 		var offset: Vector2 = beast.p - world.player
 		if offset.length_squared() > pow(reach + beast.radius * 0.45, 2.0):
@@ -119,11 +133,14 @@ func lance(world, aim: Vector2, reach: float, power: float, momentum: bool = fal
 	for i in ordered.size():
 		var beast := ordered[i]
 		if momentum:
-			var growth: float = 0.12 + 0.065 * world.branch_power
+			var growth: float = Rules.branch_ratio(1, 1, world.branch_power)
 			hit(world, beast, power * (1.0 + growth * mini(i, 5)), true)
 			beast.push += aim * (80.0 + world.branch_power * 16.0)
 		else:
 			hit(world, beast, power, true)
+
+	if momentum and world.branch_steps == Rules.BRANCH_MAX and not ordered.is_empty():
+		blast(world, ordered.back().p, 63.0, power * 0.72, true, "blast", GLOW, false)
 
 
 func chain(world, first: Actors.Beast, power: float, size: float) -> void:
@@ -132,9 +149,11 @@ func chain(world, first: Actors.Beast, power: float, size: float) -> void:
 	var rank: float = world.branch_power
 	if world.branch == 0:
 		jumps += 1 + floori(rank * 0.7)
-		decay = minf(0.95, 0.74 + rank * 0.028)
+		decay = Rules.branch_ratio(4, 0, rank)
 	elif world.branch == 1:
-		power *= 1.12 + rank * 0.115
+		power *= Rules.branch_ratio(4, 1, rank)
+	var original_power := power
+	var mastered: bool = world.branch_steps == Rules.BRANCH_MAX
 	var used: Array[Actors.Beast] = []
 	var beast := first
 	var previous: Vector2 = world.player
@@ -143,12 +162,18 @@ func chain(world, first: Actors.Beast, power: float, size: float) -> void:
 		hit(world, beast, power, true)
 		if world.branch == 1:
 			stun(beast, 0.25 + 0.125 * rank)
+			if mastered:
+				blast(world, beast.p, 57.0, power * 0.34, true, "ring", MOSS, false)
 		used.append(beast)
 		previous = beast.p
 		power *= decay
 		beast = nearest(world, previous, 131.0 * size, true, used)
 		if beast == null:
 			break
+
+	if world.branch == 0 and mastered and first.hp > 0:
+		world.mark("chain", previous, first.p, 4.0, 0.4, Color("#ddfff0"))
+		hit(world, first, original_power * 0.85, true, false)
 
 
 func hit(world, beast: Actors.Beast, base: float, player_damage: bool = false, allows_traits: bool = true) -> void:
@@ -161,13 +186,17 @@ func hit(world, beast: Actors.Beast, base: float, player_damage: bool = false, a
 	var actual := minf(damage, beast.hp)
 	beast.hp -= damage
 	beast.flash = 0.11
-	if crit or beast.hp <= 0.0 or beast.kind == 5:
+	if player_damage or beast.hp <= 0.0 or beast.kind == 5:
+		if crit:
+			world.shake = maxf(1.9, world.shake)
 		world.mark("number", beast.p - Vector2(0, beast.radius + 9), Vector2.ZERO, 0.0, 0.52,
-			Color("#ffe2a2") if crit else Color("#e8d6b9"), str(roundi(damage)))
+			Color("#ffe2a2") if crit else Color("#e8d6b9"), str(roundi(damage)) + ("!" if crit else ""))
 	if player_damage:
 		world.heal(actual * world.bonus("leech") * (0.22 if beast.kind == 5 else 1.0))
 	if beast.hp <= 0.0:
 		world.on_kill(beast)
+		if player_damage:
+			world.skill_cd = maxf(0.0, world.skill_cd - Rules.SKILL_REFUND)
 		if player_damage and allows_traits:
 			world.heal(float(Rules.HEROES[world.hero].get("recover", 0.0)))
 		if player_damage and allows_traits and world.perks.get("burst", 0.0) > 0.0:
@@ -203,6 +232,7 @@ func shoot(world, kind: int, point: Vector2, direction: Vector2, speed: float, d
 	var shot := Actors.Shot.new()
 	shot.kind = kind
 	shot.p = point
+	shot.origin = point
 	shot.velocity = direction * speed
 	shot.damage = damage
 	shot.remaining = reach / speed
@@ -240,7 +270,7 @@ func tick_shots(world, dt: float) -> void:
 		if blocker.x != -1:
 			if shot.kind == SPIT and world.terrain.walls.has(blocker):
 				world.hurt_device(world.terrain.walls[blocker], shot.damage)
-			world.shots.remove_at(i)
+			end_flight(world, shot, i)
 			continue
 		if shot.kind == SPIT:
 			if Geometry2D.get_closest_point_to_segment(world.player, shot.p, next).distance_to(world.player) <= 17.0:
@@ -255,8 +285,10 @@ func tick_shots(world, dt: float) -> void:
 				shot.hit.append(beast)
 				var multiplier := 1.0
 				if shot.branch == 1 and beast.kind in [2, 5]:
-					multiplier += 0.26 + world.branch_power * 0.16
+					multiplier += Rules.branch_ratio(2, 1, world.branch_power)
 				hit(world, beast, shot.damage * multiplier, true, shot.kind == ARROW)
+				if shot.kind == PIN:
+					stun(beast, 1.0)
 				shot.hits -= 1
 				if shot.hits <= 0:
 					shot.remaining = 0.0
@@ -264,7 +296,16 @@ func tick_shots(world, dt: float) -> void:
 		shot.p = next
 		shot.remaining -= dt
 		if shot.remaining <= 0.0:
-			world.shots.remove_at(i)
+			end_flight(world, shot, i)
+
+
+func end_flight(world, shot: Actors.Shot, index: int) -> void:
+	world.shots.remove_at(index)
+	if shot.kind == ARROW and shot.branch == 1 and world.branch_steps == Rules.BRANCH_MAX:
+		var length := shot.p.distance_to(shot.origin)
+		if length > 1.0:
+			shoot(world, RETURN_ARROW, shot.p, shot.p.direction_to(shot.origin), 670.0,
+				shot.damage * 0.68, length, 8)
 
 
 func pot_impact(world, shot: Actors.Shot) -> void:
@@ -274,16 +315,22 @@ func pot_impact(world, shot: Actors.Shot) -> void:
 		# A lob can cross cover, but it cannot originate an explosion inside a solid cell.
 		point = world.terrain.slide(shot.origin, shot.target - shot.origin, 4.0)
 	blast(world, point, shot.radius, shot.damage, true, "blast", FLAME)
-	if shot.branch == 0:
+	if shot.branch in [0, -2]:
 		var ember := Actors.Ember.new()
 		ember.p = point
 		ember.radius = shot.radius * (0.64 + world.branch_power * 0.05)
-		ember.power = shot.damage * (0.11 + world.branch_power * 0.033)
+		ember.power = shot.damage * Rules.branch_ratio(3, 0, world.branch_power)
+		if world.branch_steps == Rules.BRANCH_MAX and world.branch == 0:
+			ember.life = 4.8
+			ember.radius *= 1.3
 		world.embers.append(ember)
 	elif shot.branch == 1:
 		var side := shot.origin.direction_to(point).orthogonal() * shot.radius * 0.72
-		for offset: Vector2 in [side, -side]:
-			lob(world, point, point + offset, shot.damage * (0.31 + world.branch_power * 0.09), shot.radius * 0.62, -1)
+		var offsets := [side, -side]
+		if world.branch_steps == Rules.BRANCH_MAX:
+			offsets.append_array([side.orthogonal(), -side.orthogonal()])
+		for offset: Vector2 in offsets:
+			lob(world, point, point + offset, shot.damage * Rules.branch_ratio(3, 1, world.branch_power), shot.radius * 0.62, -1)
 
 
 func tick_embers(world, dt: float) -> void:
@@ -296,3 +343,62 @@ func tick_embers(world, dt: float) -> void:
 		elif ember.timer <= 0.0:
 			ember.timer += 0.55
 			blast(world, ember.p, ember.radius, ember.power, true, "ring", FLAME, false)
+
+
+# 绝技以人物面板为基准，额外攻击只触发一层弹射和尸爆。
+func cast(w) -> bool:
+	if w.mode != "play" or w.skill_cd > 0.0 or w.boss_felled:
+		return false
+	var origin: Vector2 = w.player
+	var size: float = w.mult("reach")
+	var range_limit: float = [185.0, 312.0, 465.0, 415.0, 332.0][w.hero] * size
+	var target := nearest(w, origin, range_limit, w.hero not in [3, 4])
+	if not target and w.hero != 4:
+		w.note("绝技范围内还没有猎物", 0.9)
+		return false
+	var aim: Vector2 = origin.direction_to(target.p) if target else w.facing
+	if aim.is_zero_approx():
+		aim = w.facing
+	w.facing = aim
+	w.recoil = 0.22
+	w.shake = 3.0
+	w.skill_cd = Rules.SKILLS[w.hero][1]
+	w.sound("blast" if w.hero in [0, 3] else "camp")
+	var strength: float = w.power()
+	w.mark("number", origin - Vector2(0, 49), Vector2.ZERO, 0.0, 0.84, GLOW, Rules.SKILLS[w.hero][0])
+	match w.hero:
+		0:
+			blast(w, origin, range_limit, strength * 2.4, true, "blast", FLAME)
+			for b: Actors.Beast in w.beasts:
+				if b.p.distance_to(origin) <= range_limit and w.terrain.line_blocker(origin, b.p).x == -1:
+					stun(b, 1.1)
+					b.push += origin.direction_to(b.p) * (100.0 if b.kind == 5 else 520.0)
+		1:
+			w.invulnerable = maxf(w.invulnerable, 1.0)
+			for i in range(-2, 3):
+				lance(w, aim.rotated(i * 0.24), range_limit, strength * 0.88)
+		2:
+			for i in range(-4, 5):
+				shoot(w, PIN, origin, aim.rotated(i * 0.14), 694.0, strength, range_limit, 5)
+		3:
+			for i in 6:
+				var landing := target.p if i == 0 else target.p + Vector2.from_angle(i * TAU / 5.0) * 83.0
+				lob(w, origin, landing, strength * 1.25, 78.0 * size, -2)
+		4:
+			w.mark("ring", origin, Vector2.ZERO, range_limit, 0.68, Color("#7af2dc"))
+			for b: Actors.Beast in w.beasts:
+				if b.p.distance_to(origin) <= range_limit:
+					stun(b, 2.0)
+					w.mark("chain", origin, b.p, 2.0, 0.4, Color("#a5ead7"))
+					hit(w, b, strength * 1.4, true, false)
+			for i in range(w.shots.size() - 1, -1, -1):
+				if w.shots[i].kind == SPIT and w.shots[i].p.distance_to(origin) < range_limit:
+					w.shots.remove_at(i)
+	var relay: float = w.perks.get("relay", 0.0)
+	if relay > 0:
+		for d: Actors.Device in w.devices.values():
+			var p: Vector2 = w.terrain.center(d.cell)
+			if d.kind in [2, 3, 4, 5] and origin.distance_to(p) <= 315:
+				d.timer = 0.0
+				blast(w, p, 96.0, strength * (0.45 + 0.18 * relay), true, "ring", MOSS, false)
+	return true

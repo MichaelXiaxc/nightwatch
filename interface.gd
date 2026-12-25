@@ -1,434 +1,521 @@
-extends CanvasLayer
+extends "res://ink.gd"
 
-const Rules = preload("res://rules.gd")
-const Actors = preload("res://actors.gd")
-const Glyphs = preload("res://glyphs.gd")
-const PAPER := Color("#f2e5c9")
-const MUTED := Color("#b7b9a3")
-const SAGE := Color("#bcce9f")
-const GOLD := Color("#e1bc7f")
-const BORDER := Color("#65735a")
-const PANEL := Color("#26382f")
-const DEEP := Color("#182820")
-const HOT := Color("#e39a81")
-
-
-class Badge extends Control:
-	var kind := 0
-	var tint := Color.WHITE
-	var construction := false
-	var scale_icon := 1.0
-
-	func _draw() -> void:
-		var midpoint := size * 0.5
-		draw_circle(midpoint, minf(size.x, size.y) * 0.43, Color(tint,0.09))
-		draw_arc(midpoint, minf(size.x,size.y) * 0.42, 0, TAU, 32, Color(tint,0.24), 1.0, true)
-		draw_set_transform(midpoint, 0.0, Vector2.ONE * scale_icon)
-		Glyphs.icon(self, kind, tint, construction)
-
-
-class Compass extends Control:
-	var heading := Vector2.UP
-
-	func _draw() -> void:
-		var center := size * 0.5
-		var ortho := heading.orthogonal()
-		draw_circle(center, 12.0, Color("#1c2d24"))
-		draw_arc(center, 12.0, 0.0, TAU, 22, Color("#73876b"), 1.0, true)
-		Glyphs.poly(self, [center + heading * 8.5, center - heading * 4.5 + ortho * 4.0,
-			center - heading, center - heading * 4.5 - ortho * 4.0], Color("#e3c393"))
-
-
-class TitleArtwork extends Control:
-	var tint := Color("#d6a86e")
-
-	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO,size),Color("#344638"))
-		draw_circle(Vector2(349, 53), 34, Color("#a78f59"))
-		draw_circle(Vector2(349, 53), 44, Color("#b59c6d",0.12))
-		Glyphs.poly(self,[Vector2(0,108),Vector2(70,50),Vector2(115,80),Vector2(179,38),Vector2(277,96),Vector2(337,78),Vector2(446,108),Vector2(516,86),Vector2(516,147),Vector2(0,147)],Color("#4f614b"))
-		Glyphs.poly(self,[Vector2(0,128),Vector2(109,83),Vector2(166,105),Vector2(224,87),Vector2(276,111),Vector2(326,103),Vector2(425,91),Vector2(516,122),Vector2(516,147),Vector2(0,147)],Color("#425743"))
-		for i in range(21):
-			var x := float(i * 25 + (i * 11) % 17)
-			var y := float(111 + (i * 31) % 20)
-			var h := float(15 + (i * 43) % 40)
-			var w := h * 0.31
-			Glyphs.poly(self,[Vector2(x,y-h),Vector2(x+w*0.76,y-h*0.48),Vector2(x+w*0.5,y-h*0.43),Vector2(x+w,y),Vector2(x-w,y),Vector2(x-w*0.52,y-h*0.44),Vector2(x-w*0.80,y-h*0.48)],Color("#2e4337"))
-		Glyphs.poly(self,[Vector2(0,130),Vector2(116,126),Vector2(172,137),Vector2(256,127),Vector2(362,136),Vector2(442,128),Vector2(516,132),Vector2(516,147),Vector2(0,147)],Color("#263a2e"))
-		for i in range(12):
-			var p := Vector2(32 + i * 39, 22 + i * 19 % 86)
-			draw_circle(p, 1.0 + i % 2 * 0.6, Color(tint,0.43))
-		draw_circle(Vector2(254,112),17.0,Color(tint,0.15))
-		draw_set_transform(Vector2(254,112),0.0,Vector2.ONE * 0.7)
-		Glyphs.build_icon(self,7,tint)
-
-
-var world
-var root: Control
-var content: Control
-var font: SystemFont
-var screen := ""
-var focus_hero := 0
 var hero_buttons: Array[Button] = []
-var title_copy: Label
-var title_paths: Label
 var title_enter: Button
-var title_glyph: Badge
-var artwork: TitleArtwork
-var hud_time: Label
-var hud_phase: Label
-var hud_wallet: Label
-var hud_roll: Label
-var hud_hp: Label
-var hud_xp: Label
-var hud_branch: Label
-var hud_camp: Label
-var hud_craft: Label
-var compass: Compass
-var health_bar: ProgressBar
-var xp_bar: ProgressBar
-var boss_bar: ProgressBar
-var boss_name: Label
-var action: Label
-var toast: Label
-var announcer: Label
 var slots: Array[Button] = []
-var quantities: Array[Label] = []
-var shop_wallet: Label
 var shop_xp_buttons: Array[Button] = []
 var shop_coin_buttons: Array[Button] = []
-var shop_counts: Array[Label] = []
+var selected := 0
+var guide := false
+var guide_selection := 0
 
 
-func _ready() -> void:
-	font = SystemFont.new()
-	font.font_names = PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC","WenQuanYi Micro Hei","Arial"])
-	root = Control.new()
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(root)
-
-
-func panel_style(background: Color, edge: Color, radius: int = 9, width: int = 1) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = background
-	style.border_color = edge
-	style.set_corner_radius_all(radius)
-	style.set_border_width_all(width)
-	style.anti_aliasing = true
-	style.content_margin_left = 9.0
-	style.content_margin_right = 9.0
-	return style
-
-
-func set_at(node: Control, rect: Rect2, parent: Control) -> void:
-	parent.add_child(node)
-	node.position = rect.position
-	node.size = rect.size
-
-
-func new_layer(next_screen: String, shaded: bool = false) -> void:
-	if is_instance_valid(content):
-		root.remove_child(content)
-		content.queue_free()
-	screen = next_screen
-	content = Control.new()
-	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(content)
-	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if shaded:
-		var shade := ColorRect.new()
-		shade.color = Color(0.045, 0.084, 0.062, 0.84)
-		shade.mouse_filter = Control.MOUSE_FILTER_STOP
-		content.add_child(shade)
-		shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
-
-func box(parent: Control, rect: Rect2, background: Color = PANEL, edge: Color = BORDER,
-		radius: int = 9, interactive: bool = false) -> Panel:
-	var panel := Panel.new()
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP if interactive else Control.MOUSE_FILTER_IGNORE
-	panel.add_theme_stylebox_override("panel",panel_style(background,edge,radius))
-	set_at(panel,rect,parent)
-	return panel
-
-
-func label(parent: Control, rect: Rect2, value: String, font_size: int = 18, color: Color = PAPER,
-		alignment: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT, wrapped: bool = false) -> Label:
-	var item := Label.new()
-	item.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	item.text = value
-	item.horizontal_alignment = alignment
-	item.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	item.add_theme_font_override("font",font)
-	item.add_theme_font_size_override("font_size",font_size)
-	item.add_theme_color_override("font_color",color)
-	if wrapped:
-		item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	set_at(item,rect,parent)
-	return item
-
-
-func styled_button(parent: Control, rect: Rect2, value: String, callback: Callable,
-		highlight: Color = SAGE, font_size: int = 17) -> Button:
-	var button := Button.new()
-	button.text = value
-	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	button.focus_mode = Control.FOCUS_NONE
-	button.add_theme_font_override("font",font)
-	button.add_theme_font_size_override("font_size",font_size)
-	for state in ["normal","hover","pressed"]:
-		button.add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color",PAPER)
-	button.add_theme_color_override("font_disabled_color",MUTED.darkened(0.23))
-	button.add_theme_stylebox_override("normal", panel_style(Color("#304338"),Color("#67775c")))
-	button.add_theme_stylebox_override("hover", panel_style(Color("#3d5444"),highlight))
-	button.add_theme_stylebox_override("pressed", panel_style(Color("#425744"),highlight,9,2))
-	button.add_theme_stylebox_override("disabled", panel_style(Color("#25382e"),Color("#445749")))
-	set_at(button,rect,parent)
-	button.pressed.connect(callback)
-	return button
-
-
-func badge(parent: Control, rect: Rect2, kind: int, tint: Color, construction: bool, icon_scale: float) -> Badge:
-	var icon := Badge.new()
-	icon.kind = kind
-	icon.tint = tint
-	icon.construction = construction
-	icon.scale_icon = icon_scale
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_at(icon,rect,parent)
-	return icon
-
-
-func bar(parent: Control, rect: Rect2, tint: Color) -> ProgressBar:
-	var progress := ProgressBar.new()
-	progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	progress.show_percentage = false
-	progress.add_theme_stylebox_override("background",panel_style(Color("#14251d"),Color("#4e6351"),4,1))
-	progress.add_theme_stylebox_override("fill",panel_style(tint,tint,4,0))
-	set_at(progress,rect,parent)
-	return progress
-
-
-func show_title() -> void:
-	new_layer("title", true)
-	var left := box(content, Rect2(43,35,551,650), Color("#23382e"))
-	label(left,Rect2(21,17,509,29),"暮山林地  /  守夜营地",15,GOLD)
-	label(left,Rect2(19,44,509,79),"苔火守夜",60,PAPER)
-	label(left,Rect2(23,129,502,41),"暮色落下，兽群循着营火而来。",22,SAGE)
-	artwork = TitleArtwork.new()
-	artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_at(artwork,Rect2(17,186,516,147),left)
-	var detail := box(left,Rect2(17,346,516,189),Color("#1e2e26"),Color("#4b6250"))
-	title_glyph = badge(detail,Rect2(10,8,70,66),0,GOLD,false,1.07)
-	title_copy = label(detail,Rect2(86,9,412,72),"",16,PAPER,HORIZONTAL_ALIGNMENT_LEFT,true)
-	title_paths = label(detail,Rect2(18,83,480,95),"",15,SAGE,HORIZONTAL_ALIGNMENT_LEFT,true)
-	title_enter = styled_button(left,Rect2(17,550,516,47),"",func() -> void: world.start(focus_hero),GOLD,19)
-	label(left,Rect2(17,605,516,25),"WASD 移动   ·   空格闪避   ·   自动攻击   ·   E 交易",14,MUTED,HORIZONTAL_ALIGNMENT_CENTER)
-	var right := box(content,Rect2(615,35,622,650), Color("#23382e"))
-	label(right,Rect2(24,14,566,46),"选择守夜人",28,PAPER)
-	label(right,Rect2(24,62,566,28),"守至第八分钟，击败暮山角王。",16,SAGE)
-	hero_buttons.clear()
-	for i in Rules.HEROES.size():
-		var data: Dictionary = Rules.HEROES[i]
-		var selector := styled_button(right,Rect2(24,104+i*99,574,85),"",choose_hero.bind(i),data.color)
-		badge(selector,Rect2(11,8,69,68),i,data.color,false,0.95)
-		label(selector,Rect2(93,8,445,33),data.name,22,PAPER)
-		label(selector,Rect2(94,43,433,25),"%s  /  %s" % [data.style,data.weapon],15,data.color)
-		hero_buttons.append(selector)
-	choose_hero(focus_hero)
-
-
-func choose_hero(role: int) -> void:
-	focus_hero = role
-	var data: Dictionary = Rules.HEROES[role]
-	title_copy.text = "%s\n%s" % [data.weapon, data.desc]
-	title_paths.text = "%s  ·  %s\n%s  ·  %s" % [data.branches[0][0], data.branches[0][1], data.branches[1][0], data.branches[1][1]]
-	title_enter.text = "以%s入夜   ›" % data.name
-	title_glyph.kind = role
-	title_glyph.tint = data.color
-	title_glyph.queue_redraw()
-	artwork.tint = data.color
-	artwork.queue_redraw()
-	for i in hero_buttons.size():
-		var active := i == role
-		hero_buttons[i].add_theme_stylebox_override("normal", panel_style(Color("#3a5140") if active else Color("#2b4034"),
-			data.color if active else Color("#536a55"),9,2 if active else 1))
-
-
-func show_run() -> void:
-	if screen == "play":
-		refresh()
-		return
-	new_layer("play")
-	var left := box(content, Rect2(20,17,329,107), Color("#21332a",0.96))
-	hud_hp = label(left,Rect2(13,5,302,24),"",15,PAPER)
-	health_bar = bar(left,Rect2(13,33,301,8),Color("#d88171"))
-	hud_xp = label(left,Rect2(13,45,302,22),"",14,SAGE)
-	xp_bar = bar(left,Rect2(13,72,301,7),Color("#a5c99a"))
-	hud_branch = label(left,Rect2(13,82,302,19),"",12,MUTED)
-	var middle := box(content,Rect2(504,17,272,83), Color("#21332a",0.96))
-	hud_time = label(middle,Rect2(8,4,256,39),"",29,PAPER,HORIZONTAL_ALIGNMENT_CENTER)
-	hud_phase = label(middle,Rect2(8,47,256,22),"",14,GOLD,HORIZONTAL_ALIGNMENT_CENTER)
-	var right := box(content,Rect2(944,17,316,84),Color("#21332a",0.96))
-	hud_wallet = label(right,Rect2(12,6,292,30),"",16,GOLD)
-	compass = Compass.new()
-	compass.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_at(compass,Rect2(11,43,27,27),right)
-	hud_camp = label(right,Rect2(46,40,260,32),"",15,SAGE)
-	boss_name = label(content,Rect2(432,104,416,25),"暮山角王",16,HOT,HORIZONTAL_ALIGNMENT_CENTER)
-	boss_bar = bar(content,Rect2(475,132,330,8),HOT)
-	announcer = label(content,Rect2(402,151,476,54),"",26,GOLD,HORIZONTAL_ALIGNMENT_CENTER)
-	announcer.add_theme_color_override("font_outline_color",DEEP)
-	announcer.add_theme_constant_override("outline_size",8)
-	toast = label(content,Rect2(260,538,760,30),"",17,PAPER,HORIZONTAL_ALIGNMENT_CENTER)
-	toast.add_theme_color_override("font_outline_color",DEEP)
-	toast.add_theme_constant_override("outline_size",7)
-	action = label(content,Rect2(260,579,760,29),"",15,PAPER,HORIZONTAL_ALIGNMENT_CENTER)
-	action.add_theme_color_override("font_outline_color",DEEP)
-	action.add_theme_constant_override("outline_size",8)
-	var bag := box(content,Rect2(177,619,926,87),Color("#23372e",0.96),BORDER,9,true)
-	hud_craft = label(bag,Rect2(12,3,902,22),"",13,MUTED)
-	hud_roll = label(bag,Rect2(718,3,196,22),"",13,SAGE,HORIZONTAL_ALIGNMENT_RIGHT)
-	slots.clear()
-	quantities.clear()
-	for i in Rules.BUILDS.size():
-		var info: Dictionary = Rules.BUILDS[i]
-		var tile := styled_button(bag,Rect2(11+i*114,27,106,50),"",func() -> void: world.select_device(i),info.color)
-		badge(tile,Rect2(4,4,36,40),i,info.color,true,0.68)
-		label(tile,Rect2(39,5,65,23),info.short,14,PAPER)
-		var quantity := label(tile,Rect2(40,28,61,16),"",11,SAGE)
-		slots.append(tile)
-		quantities.append(quantity)
-	refresh()
+func _draw() -> void:
+	match world.mode:
+		"title": draw_title()
+		"play": draw_hud()
+		"shop": draw_shop()
+		"pause": draw_pause()
+		"level": draw_level()
+		"win", "loss": draw_result()
+	if guide:
+		draw_guide()
 
 
 func refresh() -> void:
-	if screen != "play":
+	queue_redraw()
+
+
+func toggle_audio() -> void:
+	world.soundbook.muted = not world.soundbook.muted
+	AudioServer.set_bus_mute(0, world.soundbook.muted)
+	if not world.soundbook.muted:
+		world.sound("trade")
+
+
+func toggle_screen() -> void:
+	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+func choose(id: int) -> void:
+	selected = posmod(id, 5)
+	world.sound("trade")
+
+
+func title_key(key: Key) -> void:
+	if guide:
+		if key in [KEY_H, KEY_ESCAPE, KEY_ENTER]:
+			close_guide()
 		return
-	var info: Dictionary = Rules.HEROES[world.hero]
-	hud_hp.text = "%s    生命  %d / %d" % [info.name,ceili(world.hp),roundi(world.max_hp())]
-	health_bar.max_value = world.max_hp()
-	health_bar.value = world.hp
-	hud_xp.text = "等级 %d    经验  %d / %d" % [world.level,world.xp,Rules.xp_required(world.level)]
-	xp_bar.max_value = Rules.xp_required(world.level)
-	xp_bar.value = world.xp
-	var path: String = "等级 3 解锁武器分支" if world.branch < 0 else "%s · %d/%d" % [info.branches[world.branch][0],world.branch_steps,Rules.BRANCH_MAX]
-	hud_branch.text = "%s   /   %s" % [info.weapon,path]
-	hud_time.text = time_text(world.time)
-	hud_phase.text = Rules.PHASE_NAMES[Rules.phase(world.time)]
-	hud_wallet.text = "基建代币 %d     /     已击杀 %d" % [world.coins,world.kills]
-	var camp: Vector2 = world.terrain.center(Rules.TERMINAL)
-	hud_camp.text = "E  打开营地终端" if world.near_terminal() else "营地远近  %d 格" % ceili(world.player.distance_to(camp) / Rules.CELL)
-	compass.heading = world.player.direction_to(camp) if world.player != camp else Vector2.UP
-	compass.queue_redraw()
-	hud_craft.text = "部署背囊    1–8 选设施        营造工艺 %d 阶     承载 %d / %d" % [Rules.craft_rank(world.invest),world.load_used,world.construction_capacity()]
-	hud_roll.text = "空格闪避   %.1f 秒" % world.roll_rest if world.roll_rest > 0.0 else "空格闪避   可用"
-	var boss: Actors.Beast
-	if world.boss_started:
-		for beast: Actors.Beast in world.beasts:
-			if beast.kind == 5:
-				boss = beast
-				break
-	boss_name.visible = boss != null
-	boss_bar.visible = boss != null
-	if boss != null:
-		boss_bar.max_value = boss.max_hp
-		boss_bar.value = boss.hp
-	announcer.visible = world.phase_message_time > 0.0
-	announcer.text = Rules.PHASE_NAMES[Rules.phase(world.time)]
-	toast.text = world.hint if world.hint_time > 0.0 else ""
-	if world.selected_build >= 0:
-		action.text = "%s   ·   左键部署   /   右键取消" % Rules.BUILDS[world.selected_build].name
-	elif world.time < 17.0:
-		action.text = "WASD 移动   ·   空格闪避   ·   E 在营地交易"
+	if key in [KEY_LEFT, KEY_A]:
+		choose(selected - 1)
+	elif key in [KEY_RIGHT, KEY_D]:
+		choose(selected + 1)
+	elif key >= KEY_1 and key <= KEY_5:
+		choose(key - KEY_1)
+	elif key in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		world.start(selected)
+	elif key == KEY_H:
+		open_guide()
+
+
+func show_title() -> void:
+	clear_controls()
+	guide = false
+	selected = world.hero
+	hero_buttons.clear()
+	for i in 5:
+		hero_buttons.append(action("hero%d" % i, Rect2(62 + i * 153, 454, 139, 195), choose.bind(i)))
+	title_enter = action("enter", Rect2(905, 555, 307, 76), func(): world.start(selected))
+	action("guide", Rect2(1041, 29, 113, 38), open_guide)
+	action("mute", Rect2(1166, 29, 65, 38), toggle_audio)
+
+
+func open_guide() -> void:
+	guide_selection = selected
+	guide = true
+	clear_controls()
+	action("back", Rect2(523, 582, 234, 54), close_guide)
+
+
+func close_guide() -> void:
+	guide = false
+	if world.mode == "pause":
+		show_pause()
 	else:
-		action.text = ""
-	for i in slots.size():
-		quantities[i].text = "%d   ×%d" % [i+1,world.loadout[i]]
-		var selected: bool = i == world.selected_build
-		var color: Color = Rules.BUILDS[i].color if selected else Color("#546c59")
-		slots[i].add_theme_stylebox_override("normal",panel_style(Color("#465743") if selected else Color("#2a4034"),color,7,2 if selected else 1))
-		quantities[i].modulate.a = 0.57 if world.loadout[i] == 0 else 1.0
+		show_title()
+		selected = guide_selection
 
 
-func overlay_shell(kind: String, heading: String, subtitle: String, width: float, height: float) -> Panel:
-	new_layer(kind, true)
-	var panel := box(content,Rect2((1280.0 - width) * 0.5,(720.0 - height) * 0.5,width,height),Color("#263b30"),Color("#78846a"),12,true)
-	label(panel,Rect2(25,12,width-50,46),heading,31,PAPER)
-	label(panel,Rect2(26,62,width-52,31),subtitle,15,SAGE)
-	return panel
+func draw_title() -> void:
+	draw_texture_rect(Art.LANDSCAPE, CANVAS, false)
+	draw_texture_rect(shade, Rect2(0, 0, 790, 720), false, Color("#061115e6"))
+	draw_set_transform(Vector2(0,720), -PI/2)
+	draw_texture_rect(shade, Rect2(0, 0, 290, 1280), false, Color("#050d10fc"))
+	draw_set_transform(Vector2.ZERO)
+	var t: float = world.ambience
+	for i in 37:
+		var age := fposmod(t * .23 + i * .167, 1.0)
+		var p := Vector2(1117 + sin(i * 27.0) * 52 + age * 98, 512 - age * 267)
+		p.x += sin(t + i) * 12
+		draw_line(p, p + Vector2(1.3, -3.6), Color(GOLD, (1.0 - age) * .87), 1.7, true)
+	# 题签与落款
+	Art.diamond(self, Vector2(75, 65), 12, GOLD, .77)
+	Art.diamond(self, Vector2(75, 65), 7, BLACK, .65)
+	Art.diamond(self, Vector2(75, 65), 3.4, GOLD, .56)
+	writing("N I G H T W A T C H", 99, 64, 15, GOLD, -1, bold)
+	line_mark(290, 65, 177, Color("#b88751"))
+	writing("苔火守夜", 53, 144, 108, PAPER, -1, brush, 5)
+	frame(Rect2(502, 105, 32, 68), Color("#a6351e"), Color("#efad6d"), 3)
+	writing("苍", 502, 122, 23, PAPER, 32, ink)
+	writing("岭", 502, 153, 23, PAPER, 32, ink)
+	writing("守住八分钟的长夜，猎杀暮山角王。", 67, 224, 21, PAPER, -1, ink, 2)
+	var role: Dictionary = Rules.HEROES[selected]
+	var skill: Array = Rules.SKILLS[selected]
+	var color: Color = role.color
+	line_mark(68, 268, 418)
+	writing(role.name, 65, 310, 36, PAPER, -1, ink, 3)
+	writing(role.style, 239, 312, 18, color, -1, bold, 2)
+	writing(" /  " + role.weapon, 353, 312, 16, DIM, -1, body, 3)
+	writing(role.desc, 68, 360, 17, Color("#f3e6ce"), -1, body, 3)
+	keycap("Q", 68, 416)
+	writing(skill[0], 106, 415, 20, GOLD, -1, bold, 2)
+	writing(skill[2], 161, 416, 16, PAPER, -1, body, 3)
+	if guide:
+		return
+	for i in 5:
+		var box := hero_buttons[i].get_rect()
+		var on := i == selected
+		var over := hot("hero%d" % i)
+		var raised := 8.0 if on else (4.0 if over else 0.0)
+		box.position.y -= raised
+		draw_rect(box.grow(3), BLACK)
+		var rect := box.grow(-3)
+		rect.size.y -= 34.0
+		Art.portrait(self, i, rect, Color.WHITE if on or over else Color("#c4c6bf"))
+		var strip := Rect2(box.position.x + 2, box.end.y - 38, box.size.x - 4, 36)
+		draw_rect(strip, Color("#a23b20") if on else Color("#112020"))
+		writing(Rules.HEROES[i].name, box.position.x, strip.get_center().y, 19, PAPER if on else DIM, box.size.x, ink)
+		draw_rect(box, GOLD if on or over else RULE, false, 2.2 if on else 1.0)
+		var tag := box.position + Vector2(15, 16)
+		Art.diamond(self, tag, 15.5, BLACK)
+		writing(str(i+1), tag.x - 10, tag.y, 13, GOLD, 20, bold)
+		if on:
+			trim(box.grow(4), GOLD)
+			Art.diamond(self, Vector2(box.get_center().x, box.end.y), 7, GOLD)
+	writing("选择猎人", 64, 681, 15, PAPER, -1, bold)
+	writing("1 – 5   /   A  D   切换", 152, 681, 14, DIM)
+	line_mark(342, 682, 467)
+	if not guide:
+		button_face("enter", "开始守夜", true, 34)
+		writing("按 Enter 出发", 905, 664, 15, PAPER, 307)
+		button_face("guide", "狩猎手册", false, 16)
+		var p := Vector2(1197, 48)
+		frame(buttons.mute.get_rect(), Color("#0d191aee"), GOLD if hot("mute") else RULE)
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-12,-4),p+Vector2(-7,-4),p+Vector2(-1,-10),
+			p+Vector2(-1,10),p+Vector2(-7,4),p+Vector2(-12,4)]), PAPER)
+		if world.soundbook.muted:
+			draw_line(p + Vector2(4, -5), p + Vector2(13, 5), PAPER, 2, true)
+			draw_line(p + Vector2(4, 5), p + Vector2(13, -5), PAPER, 2, true)
+		else:
+			for r in [6, 11]:
+				draw_arc(p, r, -.77, .77, 16, PAPER, 2, true)
+
+
+func draw_guide() -> void:
+	backdrop()
+	frame(Rect2(170, 65, 940, 593))
+	trim(Rect2(182, 77, 916, 569), GOLD, 23)
+	heading("狩猎手册", 130, 380)
+	var rows := [
+		["WASD", "移动", "武器自动瞄准。靠近萤石吸取经验，升级时从三项馈赠中选择。"],
+		["空格", "翻滚", "短暂无敌。赤鬃獠锁定方向后，横向闪出红色冲撞带。"],
+		["Q", "绝技", "亲手击杀使绝技冷却缩短 0.32 秒。三级可选流派，专精第五阶觉醒。"],
+		["E", "交易", "在营地红帐前，用基建代币或当前经验采购。交易、升级时暂停时间。"],
+		["1 – 8", "布防", "左键放置，右键取消。选址时减速。留出通道，诱敌经过火力密集区。"],
+		["F / R", "工事", "指向设施，F 强化炮台或控场器械，R 拆除自建设施。拆除不返还材料。"],
+		["Esc", "暂停", "查看属性和专精。M 切换声音，F11 全屏。第八分钟角王现身。"]]
+	for i in rows.size():
+		var y := 199 + i * 52
+		keycap(rows[i][0], 221, y, 71)
+		writing(rows[i][1], 312, y, 20, GOLD, -1, ink)
+		writing(rows[i][2], 384, y, 16, PAPER)
+	button_face("back", "返回", true, 22)
+
+
+func show_run() -> void:
+	clear_controls()
+	guide = false
+	slots.clear()
+	for i in 8:
+		slots.append(action("slot%d" % i, Rect2(360 + i * 71, 634, 65, 68), world.select_device.bind(i)))
+	action("pause", Rect2(1208, 18, 52, 43), pause)
+	action("skill", Rect2(20, 632, 139, 66), func(): world.combat.cast(world))
+	action("roll", Rect2(168, 632, 150, 66), func(): world.begin_roll(world.movement))
+
+
+func pause() -> void:
+	world.mode = "pause"
+	show_pause()
+
+
+func show_pause() -> void:
+	clear_controls()
+	guide = false
+	action("resume", Rect2(748, 211, 260, 61), world.resume)
+	action("guide", Rect2(748, 285, 260, 53), open_guide)
+	action("mute", Rect2(748, 350, 260, 53), toggle_audio)
+	action("screen", Rect2(748, 415, 260, 53), toggle_screen)
+	action("quit", Rect2(748, 480, 260, 53), world.title)
+
+
+func show_result(_victory: bool) -> void:
+	clear_controls()
+	action("retry", Rect2(406, 536, 220, 60), world.start.bind(world.hero))
+	action("quit", Rect2(653, 536, 220, 60), world.title)
 
 
 func show_shop() -> void:
-	var panel := overlay_shell("shop","营地交易","支付经验会推迟下次升级。买入的设施先放入部署背囊。",1090.0,646.0)
-	shop_wallet = label(panel,Rect2(571,18,469,36),"",17,GOLD,HORIZONTAL_ALIGNMENT_RIGHT)
+	clear_controls()
 	shop_xp_buttons.clear()
 	shop_coin_buttons.clear()
-	shop_counts.clear()
-	for i in Rules.BUILDS.size():
-		var item: Dictionary = Rules.BUILDS[i]
-		var card := box(panel, Rect2(24+(i%2)*525,103+(i/2)*120,517,111), Color("#20352a"),Color("#576d56"))
-		badge(card,Rect2(8,10,66,66),i,item.color,true,1.06)
-		label(card,Rect2(81,7,299,28),item.name,20,PAPER)
-		label(card,Rect2(82,36,413,26),item.desc,14,MUTED)
-		var count := label(card,Rect2(326,9,175,27),"",14,SAGE,HORIZONTAL_ALIGNMENT_RIGHT)
-		shop_counts.append(count)
-		shop_xp_buttons.append(styled_button(card,Rect2(81,68,153,32),"%d 经验" % item.xp,func() -> void: world.buy(i,true),SAGE,14))
-		shop_coin_buttons.append(styled_button(card,Rect2(246,68,171,32),"%d 基建代币" % item.coin,func() -> void: world.buy(i,false),GOLD,14))
-	label(panel,Rect2(25,589,726,36),"1–8 选设施 · 左键部署 · 右键取消 · 指向自建部署物按 R 拆除",14,MUTED)
-	styled_button(panel,Rect2(851,589,214,36),"回到战斗   [E]",func() -> void: world.resume(),GOLD,15)
+	for i in 8:
+		var box := shop_box(i)
+		shop_xp_buttons.append(action("xp%d" % i, Rect2(box.position + Vector2(102, 73), Vector2(134, 33)), world.buy.bind(i, true)))
+		shop_coin_buttons.append(action("coin%d" % i, Rect2(box.position + Vector2(247, 73), Vector2(130, 33)), world.buy.bind(i, false)))
+	action("back", Rect2(996, 618, 182, 54), world.resume)
 	refresh_shop()
 
 
 func refresh_shop() -> void:
-	if screen != "shop":
+	if shop_xp_buttons.is_empty():
 		return
-	shop_wallet.text = "当前经验 %d  /  基建代币 %d" % [world.xp,world.coins]
-	for i in Rules.BUILDS.size():
-		shop_xp_buttons[i].disabled = world.xp < Rules.BUILDS[i].xp
+	for i in 8:
+		shop_xp_buttons[i].disabled = world.xp < Rules.trade_price(i, world.level)
 		shop_coin_buttons[i].disabled = world.coins < Rules.BUILDS[i].coin
-		shop_counts[i].text = "背囊 ×%d" % world.loadout[i]
+	queue_redraw()
+
+
+func shop_box(i: int) -> Rect2:
+	return Rect2(98 + 552 * (i % 2), 121 + 122 * (i / 2), 532, 115)
 
 
 func show_level() -> void:
-	var text := "升级回复 20% 最大生命。选一项成长后继续战斗。"
+	clear_controls()
+	for i in 3:
+		action("card%d" % i, Rect2(125 + i * 350, 176, 330, 353), world.pick_bonus.bind(i))
+	action("reroll", Rect2(516, 590, 248, 55), world.reroll).disabled = world.rerolls == 0
+
+
+func draw_hud() -> void:
+	var role: Dictionary = Rules.HEROES[world.hero]
+	# 暗角只覆盖画面边缘，不影响读条和角色。
+	for i in 4:
+		var corners := [Vector2.ZERO, Vector2(1280,0), Vector2(1280,720), Vector2(0,720)]
+		draw_set_transform(corners[i], i * PI / 2.0)
+		draw_texture_rect(shade, Rect2(0,0,145,1280), false, Color("#09131963"))
+		if world.flash > 0 or world.hp / world.max_hp() < .25:
+			var alpha := maxf(world.flash * 1.85, .15 + .09 * sin(world.ambience * 5.0) if world.hp < world.max_hp() * .25 else 0)
+			draw_texture_rect(shade, Rect2(0,0,175,1280), false, Color(VERMILION, alpha))
+	draw_set_transform(Vector2.ZERO)
+	frame(Rect2(18, 16, 330, 103), Color("#0b1819ed"))
+	Art.portrait(self, world.hero, Rect2(27, 25, 76, 85))
+	draw_rect(Rect2(27, 25, 76, 85), GOLD, false, 1.3)
+	writing(role.name, 115, 38, 20, PAPER, -1, ink)
+	writing("Lv. %02d" % world.level, 259, 37, 16, GOLD, 79, bold)
+	meter(Rect2(115, 55, 218, 23), world.hp / world.max_hp(), Color("#b54128"))
+	writing("%d  /  %d" % [ceili(world.hp), world.max_hp()], 115, 66, 14, PAPER, 218, bold, 3)
+	var goal := Rules.xp_required(world.level)
+	meter(Rect2(115, 83, 218, 20), float(world.xp) / goal, Color("#377e6c"))
+	writing("经验    %d  /  %d" % [world.xp, goal], 115, 93, 13, PAPER, 218, bold, 3)
+	draw_clock()
+	frame(Rect2(951, 18, 247, 43))
+	Art.diamond(self, Vector2(969,40), 7, GOLD)
+	writing("代币 %d" % world.coins, 985, 39, 16, GOLD, -1, bold)
+	writing("击杀 %d" % world.kills, 1090, 39, 16, PAPER, -1, bold)
+	button_face("pause", "Ⅱ", false, 21)
+	draw_radar()
+	for i in 2:
+		var id := "skill" if i == 0 else "roll"
+		var rect: Rect2 = buttons[id].get_rect()
+		var timer: float = world.skill_cd if i == 0 else world.roll_rest
+		var total: float = Rules.SKILLS[world.hero][1] if i == 0 else 2.4
+		var ready := timer <= 0.0
+		var col := GOLD if i == 0 else MOSS
+		frame(rect, Color("#101c1df5"), col if ready or hot(id) else RULE)
+		keycap("Q" if i == 0 else "空格", rect.position.x + 12, 661, 29 if i == 0 else 47, col)
+		var name_text: String = Rules.SKILLS[world.hero][0] if i == 0 else "翻滚"
+		writing(name_text if ready else "%.1f 秒" % timer, rect.end.x - 91, 660, 21 if ready else 17, col, 84, ink if ready else body)
+		meter(Rect2(rect.position.x + 10, 682, rect.size.x - 20, 7), 1.0 - timer / total, col)
+	var hover := -1
+	for i in 8:
+		var slot := slots[i].get_rect()
+		var over := hot("slot%d" % i)
+		var on: bool = world.selected_build == i
+		var available: bool = world.loadout[i] > 0
+		if over:
+			hover = i
+		frame(slot, Color("#563120f5") if on else Color("#0d1a1bea"), GOLD if on or over else RULE)
+		if on:
+			trim(slot, GOLD, 11)
+		Art.sprite(self, 10 + i, slot.get_center() + Vector2(0, 17), 29 if i == 1 else 43,
+			false, Color.WHITE if available or over else Color("#929a94be"))
+		writing(str(i + 1), slot.position.x + 5, slot.position.y + 10, 13, GOLD if available else DIM, -1, bold, 3)
+		if available:
+			var tag := slot.end - Vector2(11, 12)
+			Art.diamond(self, tag, 12, BLACK)
+			writing(str(world.loadout[i]), tag.x - 10, tag.y, 14, PAPER, 20, bold)
+		else:
+			writing(Rules.BUILDS[i].short, slot.position.x, slot.end.y - 10, 12, DIM, slot.size.x, body, 2)
+	frame(Rect2(951, 633, 310, 67), Color("#101c1df0"))
+	var rank := Rules.craft_rank(world.invest)
+	writing("工艺 %d 阶" % rank, 970, 652, 15, GOLD, -1, bold)
+	writing("承载  %d / %d" % [world.load_used, world.construction_capacity()], 1075, 652, 15, PAPER)
+	meter(Rect2(971, 669, 273, 13), float(world.load_used) / world.construction_capacity(), Color("#cf9d5b"))
+	var device: Actors.Device = world.devices.get(world.terrain.cell_at(world.field.get_local_mouse_position()))
+	if hover >= 0 or world.selected_build >= 0:
+		var kind: int = hover if hover >= 0 else world.selected_build
+		var data: Dictionary = Rules.BUILDS[kind]
+		var msg: String = data.desc
+		if world.selected_build >= 0 and hover < 0:
+			var err: String = world.build_error(kind, world.terrain.cell_at(world.field.get_local_mouse_position()))
+			msg = err if err else "左键部署   ·   右键取消   ·   时间流速 40%"
+		tip("%s   /   承载 %d" % [data.name, data.load], msg)
+	elif hot("skill"):
+		tip("绝技   ·   冷却 %d 秒   ·   亲手击杀减少 0.32 秒" % Rules.SKILLS[world.hero][1], Rules.SKILLS[world.hero][3])
+	elif device and not device.starter and device.kind != 1:
+		var desc := "R 拆除   ·   不返还材料"
+		if device.kind in [2, 3, 4, 5]:
+			desc = ("F 强化  %d 代币   ·   威力 +24%%   攻速 +12%%" % (3 + 2 * device.tier) if device.tier < 2 else "已强化至满级") + "    /    R 拆除"
+		tip("%s   ·   耐久 %d / %d" % [Rules.BUILDS[device.kind].name, ceili(device.hp), ceili(device.max_hp)], desc)
+	elif world.hint_time > 0:
+		banner(world.hint)
+	elif world.time < 12.0:
+		banner("WASD 移动    ·    Q 绝技    ·    空格翻滚    ·    E 营地交易    ·    Esc 暂停")
+	elif world.near_terminal():
+		banner("E  交易终端    ·    基建代币与当前经验均可换取设施")
+
+
+func draw_clock() -> void:
+	frame(Rect2(494, 15, 292, 83), Color("#0c1719ee"))
+	writing(clock_text(world.time), 505, 41, 29, PAPER, 125, bold)
+	writing(Rules.PHASE_NAMES[Rules.phase(world.time)], 630, 41, 22, GOLD, 139, ink)
+	var wave: String = Rules.DIRECTIONS[world.hunt.side]
+	var remaining := ceili(world.hunt.next_wave - world.time)
+	if world.boss_started:
+		var chief: Actors.Beast = world.hunt.boss
+		if chief:
+			meter(Rect2(510, 65, 260, 19), chief.hp / chief.max_hp, Color("#c7492c"))
+			writing("暮山角王   %d" % maxi(0, ceili(chief.hp)), 510, 74, 14, PAPER, 260, bold, 2)
+	else:
+		var msg := "下一波   %s面    ·    %d 秒" % [wave, remaining]
+		if world.hunt.pending > 0:
+			msg = "第 %d 波    ·    %s面来袭" % [world.hunt.wave, wave]
+		elif world.hunt.wave >= 7:
+			msg = "角王   %s面    ·    %d 秒" % [wave, remaining]
+		writing(msg, 498, 75, 15, EMBER if world.hunt.alerted else DIM, 284, bold)
+
+
+func draw_radar() -> void:
+	var rect := Rect2(1071, 72, 189, 142)
+	frame(rect, Color("#0c191acd"), Color(RULE, .85))
+	var map := rect.grow(-9)
+	var scale_map := map.size / Vector2(Rules.MAP * Rules.CELL)
+	var center: Vector2 = map.get_center()
+	var point: Vector2 = map.position + world.player * scale_map
+	for cell: Vector2i in world.terrain.rocks:
+		draw_circle(map.position + world.terrain.center(cell) * scale_map, 1.5, Color("#70795b94"))
+	for d: Actors.Device in world.devices.values():
+		var anchor: Vector2 = map.position + world.terrain.center(d.cell) * scale_map
+		draw_rect(Rect2(anchor - Vector2.ONE, Vector2(2,2)), GOLD if d.kind == 0 else MOSS)
+	Art.diamond(self, center, 4, GOLD)
+	if not world.boss_started:
+		var dir := Vector2.UP.rotated(world.hunt.side * PI / 4)
+		draw_line(center + dir * 28, center + dir * 46, Color("#ff8858a6"), 2.0, true)
+		Art.diamond(self, center + dir * 46, 5, EMBER)
+	for b: Actors.Beast in world.beasts:
+		var at := map.position + b.p * scale_map
+		if b.elite or b.kind == 5:
+			Art.diamond(self, at, 5 if b.elite else 8, EMBER)
+		else:
+			draw_circle(at, 1.65, Color("#ff6645"))
+	draw_circle(point, 4, Color.WHITE)
+	draw_circle(point, 2, MOSS)
+
+
+func tip(title: String, desc: String) -> void:
+	var y := 109 if get_local_mouse_position().y > 514 and get_local_mouse_position().y < 626 else 545
+	frame(Rect2(311, y, 658, 75), Color("#0a1718f6"))
+	writing(title, 311, y + 20, 18, GOLD, 658, bold)
+	writing(desc, 311, y + 51, 16, PAPER, 658)
+
+
+func banner(msg: String) -> void:
+	var length := body.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 48
+	frame(Rect2(640 - length * .5, 578, length, 36), Color("#081416e4"), Color("#987747b0"))
+	writing(msg, 0, 596, 16, PAPER, 1280)
+
+
+func draw_shop() -> void:
+	backdrop()
+	frame(Rect2(69, 36, 1142, 657), Color("#0a1819f8"))
+	trim(Rect2(82, 49, 1116, 631), GOLD, 24)
+	Art.sprite(self, 18, Vector2(147, 112), 61)
+	writing("熏木终端", 198, 80, 34, PAPER, -1, ink)
+	writing("选择一种货币兑换，购买后放入背囊", 397, 82, 16, DIM)
+	writing("经验   %d" % world.xp, 805, 81, 19, MOSS, 181, bold)
+	writing("代币   %d" % world.coins, 997, 81, 19, GOLD, 168, bold)
+	for i in 8:
+		var box := shop_box(i)
+		var p := box.position
+		var data: Dictionary = Rules.BUILDS[i]
+		frame(box, Color("#1a2927"), Color("#655c44"))
+		Art.sprite(self, 10 + i, p + Vector2(51, 86 if i != 1 else 76), 68 if i != 1 else 43)
+		writing(data.name, p.x + 102, p.y + 23, 23, PAPER, -1, ink)
+		writing("承载 %d     背囊 × %d" % [data.load, world.loadout[i]], p.x + 307, p.y + 23, 14, DIM)
+		writing(data.desc, p.x + 102, p.y + 52, 14, DIM)
+		button_face("xp%d" % i, "%d 经验" % Rules.trade_price(i, world.level), false, 15, MOSS)
+		button_face("coin%d" % i, "%d 代币" % data.coin, false, 15, GOLD)
+		if hot("xp%d" % i) or hot("coin%d" % i):
+			writing("兑换 +1", p.x + 414, p.y + 89, 15, GOLD)
+	var rank := Rules.craft_rank(world.invest)
+	var next := "工艺已满" if rank == 3 else "累计营造 %d / %d" % [world.invest, Rules.CRAFT_STEPS[rank]]
+	writing("营造工艺  %d 阶     ·     %s     ·     炮台威力 +%d%%     ·     承载  %d / %d" %
+			[rank, next, roundi((world.construction_multiplier() - 1) * 100), world.load_used, world.construction_capacity()], 111, 631, 16, GOLD)
+	writing("经验价从 7 级起提高，代币价固定。部署累计营造，升阶增加承载、火力与新设施耐久。", 111, 661, 15, DIM)
+	button_face("back", "返回  E", true, 20)
+
+
+func draw_level() -> void:
+	backdrop()
+	heading("林间馈赠", 82, 427)
+	writing("等级  %d     ·     从三项馈赠中选择一项" % world.level, 0, 134, 18, GOLD, 1280)
+	for i in 3:
+		var card: Dictionary = world.choices[i]
+		var id := "card%d" % i
+		var area: Rect2 = buttons[id].get_rect()
+		if hot(id):
+			area.position.y -= 6
+		var x := area.position.x
+		var y := area.position.y
+		var col: Color = Rules.RARITY_COLORS[card.grade]
+		frame(area, Color("#0f2021fc") if not hot(id) else Color("#25332efc"), col, 12)
+		trim(area.grow(-9), Color(col, .81))
+		writing(Rules.RARITIES[card.grade], x, y + 34, 17, col, 330, bold)
+		for k in 5:
+			Art.diamond(self, Vector2(x + 133 + 16 * k, y + 60), 5, col if k <= card.grade else Color("#45524d"))
+		var center := Vector2(x + 165, y + 126)
+		Art.diamond(self, center, 55, Color(col, .28))
+		Art.diamond(self, center, 51, Color("#172d2c"))
+		var group := "猎人专精"
+		if card.type == "branch":
+			Art.sprite(self, world.hero, center + Vector2(0, 35), 73)
+		else:
+			group = "通用特性" if card.type == "trait" else "基础属性"
+			writing(card.name.left(1), x, center.y, 53, col, 330, brush)
+		writing(card.name, x, y + 201, 28, PAPER, 330, ink)
+		lines(card.desc, Rect2(x + 31, y + 239, 268, 75), 16, DIM, 22, true)
+		keycap(str(i + 1), x + 108, y + 321, 27, col)
+		writing(group, x + 147, y + 321, 16, col)
+	var info := "每次升级恢复 20% 最大生命    ·    等级越高，稀有馈赠越常见"
 	if world.level >= 3 and world.branch < 0:
-		text = "升级回复 20% 最大生命。选一个分支开启专精，或先提升属性。"
-	var panel := overlay_shell("level","等级 %d  /  获得成长" % world.level,text,1048.0,418.0)
-	for i in world.choices.size():
-		var option: Dictionary = world.choices[i]
-		var tint: Color = Rules.RARITY_COLORS[option.grade]
-		var card := box(panel,Rect2(24+i*336,108,328,282),Color("#20352a"),tint,10)
-		var tag: String = {"stat":"通用数值","trait":"通用特性","branch":"角色专精","restore":"通用补给"}[option.type]
-		label(card,Rect2(17,13,294,30),"%s   /   %s" % [Rules.RARITIES[option.grade],tag],15,tint)
-		label(card,Rect2(17,51,294,51),option.name,26,PAPER)
-		var description := label(card,Rect2(17,102,294,108),"",16,SAGE,HORIZONTAL_ALIGNMENT_LEFT,true)
-		description.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-		description.text = String(option["desc"])
-		styled_button(card,Rect2(17,225,294,39),"选择   [%d]" % [i+1],func() -> void: world.pick_bonus(i),tint,16)
+		info = "选择一条武器路线，或先强化属性。专精升至第五阶时觉醒。"
+	writing(info, 0, 562, 16, PAPER, 1280)
+	button_face("reroll", "R   重掷   × %d" % world.rerolls)
 
 
-func show_pause() -> void:
-	var panel := overlay_shell("pause","守夜暂停","%s · %s · 等级 %d" % [Rules.HEROES[world.hero].name,time_text(world.time),world.level],526.0,322.0)
-	label(panel,Rect2(26,101,474,53),"WASD 移动，空格闪避，E 交易，1–8 选择部署物。\n左键放置，右键取消，指向部署物按 R 拆除。",15,MUTED)
-	styled_button(panel,Rect2(26,171,474,51),"继续战斗  [Esc]",func() -> void: world.resume(),GOLD)
-	styled_button(panel,Rect2(26,236,474,51),"结束本局，返回选人",func() -> void: world.title(),SAGE)
+func draw_pause() -> void:
+	backdrop()
+	frame(Rect2(205, 62, 870, 602))
+	trim(Rect2(218, 75, 844, 576), GOLD)
+	heading("守夜暂歇", 128, 348)
+	var data: Dictionary = Rules.HEROES[world.hero]
+	var spec: String = data.branches[world.branch][0] + "  " + str(world.branch_steps) + " 阶" if world.branch >= 0 else "尚未选择专精"
+	writing("%s    Lv.%d    ·    %s" % [data.name, world.level, spec], 267, 198, 21, GOLD, -1, ink)
+	line_mark(269, 227, 421)
+	var stats := [
+		["攻击", "%.1f" % world.power()], ["生命上限", "%d" % world.max_hp()],
+		["攻击间隔", "%.2f 秒" % (data.period / world.mult("haste"))], ["移动速度", "%d" % (data.pace * world.mult("speed"))],
+		["暴击率", "%.1f%%" % (5.0 + 100.0 * world.bonus("crit"))], ["暴击伤害", "%.1f%%" % (155 + 100 * world.bonus("crit_damage"))],
+		["攻击范围", "%d" % world.attack_range()], ["拾取范围", "%d" % (76 * world.mult("pickup"))],
+		["护甲", "%.1f" % (data.get("armor", 0) + world.bonus("armor"))], ["防御", "%.1f" % world.bonus("defense")],
+		["生命恢复", "%.2f / 秒" % (0.5 + 0.035 * (world.level - 1) + world.bonus("regen"))], ["生命窃取", "%.1f%%" % (100 * world.bonus("leech"))],
+		["最终增伤", "%.1f%%" % (100 * world.bonus("amp"))], ["最终免伤", "%.1f%%" % (100 * world.bonus("resist"))]]
+	for i in stats.size():
+		var x := 267 + 224 * (i % 2)
+		var y := 263 + (i / 2) * 40
+		writing(stats[i][0], x, y, 16, DIM)
+		writing(stats[i][1], x + 94, y, 16, PAPER, -1, bold)
+	line_mark(269, 539, 421)
+	var traits := PackedStringArray()
+	for entry in Rules.TRAITS:
+		if world.perks.has(entry[0]):
+			traits.append(entry[1])
+	writing("特性   " + ("  ·  ".join(traits) if not traits.is_empty() else "尚未习得"), 269, 570, 14, MOSS)
+	writing("本局种子   %s        守夜时间   %s" % [world.world_seed, clock_text(world.time)], 269, 612, 15, DIM)
+	if not guide:
+		button_face("resume", "继续守夜", true, 25)
+		button_face("guide", "狩猎手册")
+		button_face("mute", "开启声音   M" if world.soundbook.muted else "关闭声音   M")
+		button_face("screen", "切换全屏   F11")
+		button_face("quit", "结束本局并返回")
 
 
-func show_result(won: bool) -> void:
-	var heading := "晨光回到营地" if won else "营火熄灭了"
-	var subtitle := "暮山角王倒下，你守住了这个长夜。" if won else "这一次，兽群赢了。"
-	var panel := overlay_shell("result",heading,subtitle,624.0,435.0)
-	var tally := box(panel,Rect2(24,107,576,208),Color("#20352a"),Color("#566c55"))
-	label(tally,Rect2(15,8,540,40),"%s     /     存活 %s" % [Rules.HEROES[world.hero].name,time_text(world.time)],22,PAPER)
-	label(tally,Rect2(15,62,540,31),"等级 %d    /    击杀 %d    /    设施击杀 %d" % [world.level,world.kills,world.device_kills],17,SAGE)
-	label(tally,Rect2(15,108,540,31),"部署 %d    /    拾取经验 %d    /    工艺 %d 阶" % [world.deployed,world.total_xp,Rules.craft_rank(world.invest)],17,SAGE)
-	label(tally,Rect2(15,154,540,31),"交易共用去 %d 经验与 %d 基建代币" % [world.xp_spent,world.coins_spent],15,MUTED)
-	styled_button(panel,Rect2(24,343,282,53),"同一角色再战",func() -> void: world.start(world.hero),GOLD)
-	styled_button(panel,Rect2(318,343,282,53),"返回选人",func() -> void: world.title(),SAGE)
-
-
-func time_text(seconds: float) -> String:
-	var whole := floori(seconds)
-	return "%02d:%02d" % [whole / 60, whole % 60]
+func draw_result() -> void:
+	var won: bool = world.mode == "win"
+	backdrop()
+	frame(Rect2(305, 84, 670, 556))
+	trim(Rect2(317, 96, 646, 532), GOLD)
+	heading("曙光入林" if won else "营火熄灭", 160, 270)
+	writing("角王伏诛，你守住了这片山林。" if won else "带上这次狩猎的经验，重返苍岭。", 0, 215, 18, GOLD, 1280)
+	Art.portrait(self, world.hero, Rect2(391, 265, 159, 215))
+	draw_rect(Rect2(391, 265, 159, 215), RULE, false, 2)
+	var results := [["猎人", "%s   Lv.%d" % [Rules.HEROES[world.hero].name, world.level]],
+		["守夜时长", clock_text(world.time)], ["总击杀", world.kills], ["设施击杀", world.device_kills],
+		["部署数量", world.deployed], ["消耗经验", world.xp_spent]]
+	for i in results.size():
+		writing(results[i][0], 598, 278 + i * 37, 17, DIM)
+		writing(str(results[i][1]), 725, 278 + i * 37, 18, PAPER, -1, bold)
+	button_face("retry", "再次出发", true, 24)
+	button_face("quit", "更换猎人", false, 23)

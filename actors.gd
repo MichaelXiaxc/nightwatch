@@ -19,6 +19,10 @@ class Beast:
 	var aim := Vector2.DOWN
 	var facing := Vector2.DOWN
 	var push := Vector2.ZERO
+	var elite := false
+	var stomp_cd := 4.0
+	var windup := 0.0
+	var enraged := false
 	var bite_target := Vector2i(-1, -1)
 
 
@@ -28,6 +32,7 @@ class Device:
 	var hp: float
 	var max_hp: float
 	var timer: float
+	var tier := 0
 	var starter := false
 	var rice_ready := false
 
@@ -37,6 +42,7 @@ class Loot:
 	var xp := 0
 	var coins := 0
 	var latch := false
+	var magnet := false
 
 
 class Shot:

@@ -1,5 +1,6 @@
 extends Node
 
+const THEME = preload("res://art/dusk.mp3")
 const SAMPLE_RATE := 22050
 const CUES := {
 	"strike":[0.15,310.0,130.0,0.11,0.42,0],
@@ -19,18 +20,32 @@ var last_played: Dictionary = {}
 var voices: Array[AudioStreamPlayer] = []
 var next_voice := 0
 var muted := false
+var score: AudioStreamPlayer
 
 
 func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
 		muted = true
 		return
+	score = AudioStreamPlayer.new()
+	score.stream = THEME
+	score.volume_db = -8.0
+	add_child(score)
+	score.play()
 	for entry: String in CUES:
 		streams[entry] = synth(CUES[entry])
 	for i in range(7):
 		var voice := AudioStreamPlayer.new()
 		add_child(voice)
 		voices.append(voice)
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(score):
+		score.stop()
+	for voice in voices:
+		if is_instance_valid(voice):
+			voice.stop()
 
 
 func play_cue(cue: String) -> void:
